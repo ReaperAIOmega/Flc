@@ -128,6 +128,23 @@ enough photos to justify it.
 
 ---
 
+## Owner decisions recorded
+
+### Lock-up under the crown logo — decided, owner (feat/frontend scope)
+
+The repeated business name and tagline currently printed as visible text directly
+under the logo are dropped from the visible layout. They stay in the markup as
+accessible text, so the logo keeps its full name for screen readers and search
+engines. "Porscha Nicole", her title and the slogan "Art Without Limits" stay
+visible as they are.
+
+**Acceptance criteria**
+- [ ] No visible repeat of "First Lady Creations" or "Where Creativity Meets Elegance" directly under the logo.
+- [ ] The same words remain available as accessible text for that logo.
+- [ ] "Porscha Nicole", her title and "Art Without Limits" are still visible on the page.
+
+---
+
 ## After the MVP — parked until the owner approves
 
 These all need something the business does not have yet (a paid plan, an account, or

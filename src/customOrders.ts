@@ -40,7 +40,7 @@ const clean = (value: unknown): string => (typeof value === "string" ? value.tri
 
 /** Creates the two tables the form needs, once per server process. */
 let schemaReady: Promise<void> | undefined;
-const ensureSchema = (): Promise<void> => {
+export const ensureSchema = (): Promise<void> => {
   schemaReady ??= (async () => {
     const query = sql();
     await query`

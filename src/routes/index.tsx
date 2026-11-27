@@ -95,10 +95,10 @@ function Home() {
         <div className="relative mx-auto flex w-full max-w-md flex-col items-center text-center">
           <LogoSlot />
 
-          <h1 className="mt-8 font-display text-[1.75rem] leading-tight tracking-[0.14em] text-crystal uppercase sm:text-4xl">
-            First Lady
-            <span className="mt-1 block gold-text">Creations</span>
-          </h1>
+          {/* The master logo already carries the business name and tagline, so they
+              are kept for screen readers and search rather than shown twice. */}
+          <h1 className="sr-only">First Lady Creations</h1>
+          <p className="sr-only">Where Creativity Meets Elegance</p>
 
           <span aria-hidden className="mt-6 h-px w-24 gold-rule" />
 
@@ -109,18 +109,22 @@ function Home() {
             </span>
           </p>
 
-          <p className="mt-8 font-display text-lg italic text-crystal-soft sm:text-xl">
-            Where Creativity Meets Elegance
-          </p>
-          <p className="mt-2 text-[0.65rem] uppercase tracking-[0.4em] text-crystal-soft/80">
+          <p className="mt-6 text-[0.7rem] uppercase tracking-[0.4em] text-crystal-soft/80">
             Art Without Limits
           </p>
+
+          <a
+            href="/custom-order"
+            className="mt-9 inline-flex items-center justify-center rounded-full bg-gold px-7 py-3.5 text-[0.72rem] font-medium uppercase tracking-[0.22em] text-ink transition-colors hover:bg-gold-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
+          >
+            Request a Custom Piece
+          </a>
 
           <a
             href={INSTAGRAM_URL}
             target="_blank"
             rel="noreferrer noopener"
-            className="mt-9 inline-flex items-center gap-2.5 rounded-full border border-gold/50 px-6 py-3 text-[0.7rem] uppercase tracking-[0.22em] text-gold transition-colors hover:border-gold hover:bg-gold/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+            className="mt-4 inline-flex items-center gap-2.5 rounded-full border border-gold/50 px-6 py-3 text-[0.7rem] uppercase tracking-[0.22em] text-gold transition-colors hover:border-gold hover:bg-gold/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
           >
             <svg
               aria-hidden

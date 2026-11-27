@@ -34,20 +34,15 @@ const COLLECTIONS = [
 
 function LogoSlot() {
   return (
-    <div
-      className="mx-auto flex w-full max-w-[15rem] flex-col items-center gap-3 rounded-sm border border-dashed border-gold/45 bg-ink-soft/70 px-4 py-7 text-center"
-      role="img"
-      aria-label="Placeholder for the owner's approved First Lady Creations crown logo"
-    >
-      <span className="font-display text-[0.6rem] uppercase tracking-[0.35em] text-gold/80">
-        Logo
-      </span>
-      <span className="h-px w-8 gold-rule" aria-hidden />
-      <span className="text-[0.65rem] leading-relaxed tracking-[0.12em] text-crystal-soft uppercase">
-        Approved crown logo file
-        <br />
-        <span className="text-crystal-soft/70">to be placed here</span>
-      </span>
+    <div className="mx-auto w-full max-w-[19rem]">
+      <img
+        src="/logo-1.png"
+        width={1536}
+        height={1024}
+        alt="First Lady Creations — gold FLC calligraphy beneath a diamond crown, in an oval border, with the tagline Where Creativity Meets Elegance"
+        className="h-auto w-full select-none mix-blend-screen"
+        draggable={false}
+      />
     </div>
   );
 }

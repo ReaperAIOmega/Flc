@@ -59,3 +59,70 @@ merged into `feat/integration`, so no work is stranded on it.
 - Consent separation: marketing consent cannot be implied by submitting a request.
 - Customer data isolation: no request row readable without an authenticated owner session.
 - Intake validation: server-side rejection paths, oversized payloads, injection attempts.
+
+## P0 form fix and audit response — 2026-11-29
+
+Self-tested by the implementing team, not independently reviewed. Two fix commits on
+`feat/integration`, then this evidence commit (a commit cannot contain its own hash):
+
+| Commit | Subject |
+| --- | --- |
+| `dde2c8d` | fix(P0): the custom-order form posts to a server route, never a GET |
+| `5dfa8a7` | fix(audit): close the six independent-audit findings |
+
+### P0 checks — `bun run scripts/p0-checks.ts` (20 of 20 passed, against the working site)
+
+1. `/custom-order` renders one form with `method="post"` and `action="/api/custom-order"`; no
+   `method="get"` anywhere in the HTML; the page URL carries no query string.
+2. An empty POST is answered with a 400 refusal page (`Your request was not sent`) — no
+   redirect, no `Location`, no query string — and stores nothing.
+3. A filled POST is accepted (200, `Request received`) and only after the row exists
+   (`custom_order_requests` count 1 for that address).
+4. Marketing consent stays a separate unticked checkbox: a submission without it is still
+   created and stored with `marketing_consent = false`; a ticked one stores `true`.
+5. An invalid email is refused server-side (400, names Email) with nothing stored; the sixth
+   rapid submission from one address is refused with "Too many requests".
+6. A GET on the action route answers 405 and creates no record.
+7. Test rows are removed again at the end.
+
+Also in a real browser at 320 px: the landing CTA opens `/custom-order`, the form fits with no
+horizontal overflow and every field is usable; a submit sent before hydration fell back to the
+POST — address bar `/api/custom-order` with no query string, and the "Request received" page.
+
+### Audit checks — `bun run scripts/audit-checks.ts` (25 of 25 passed)
+
+1. A spoofed changing first `x-forwarded-for` entry no longer resets the key (sixth request
+   400); with a unique address per request the global intake cap refuses at attempt 61 of 60.
+2. No log call passes the raw error object (source check across the three server modules).
+3. `/admin/requests` returns `cache-control: private, no-store` and `pragma: no-cache`; `/` and
+   `/custom-order` carry neither.
+4. `POST /api/admin/logout` → 303 to `/admin/requests` with `flc_owner_session=;` plus the same
+   `Path`, `HttpOnly`, `SameSite=Strict`, `Secure` and `Max-Age=0`, and `no-store`; `GET` → 405
+   with no `set-cookie`.
+5. Session token, with a synthetic secret set only inside the test process: valid accepted;
+   wrong secret, expired, missing, empty, appended `.extra`, padded signature and non-numeric
+   expiry all rejected; the value is `<digits>.<43 base64url chars>`; the cookie carries
+   `Secure`, `HttpOnly`, `SameSite=Strict`.
+6. `listRequests` refuses without a verified owner session and its query carries its own
+   `limit`/`offset` (default 50, hard maximum 200); with no session the page renders no request
+   data.
+
+### Typecheck and build
+
+- `bunx tsc --noEmit` → exit 2, six errors, **all six in the platform's own `serve.ts`** (missing
+  Bun type definitions). Application code: no errors.
+- `bun run build` → exit 0, `✓ built in 349ms`.
+
+### Not tested, and not claimed
+
+- `OWNER_PASSCODE` is still unset, so the sign-in flow, the signed-in page (pagination controls,
+  Sign out button) and the bounded list at runtime were **not** exercised over HTTP. The page
+  correctly fails closed. The token format was tested in-process with a synthetic secret; the
+  list's authorisation and bounds were checked in source and by the page rendering no data.
+- The login attempt global cap shares the same code path as the intake cap but was not
+  exercised over HTTP, for the same reason.
+- The post-hydration in-place submit was not separately re-tested in a browser; its handler is
+  unchanged and both entry points call the same write path.
+- Rate-limit counter rows were cleared between checks (transient counters, no customer data).
+  All test rows were deleted; `custom_order_requests` is back to 0 rows.
+- No secret was read, printed or committed; nothing was published.

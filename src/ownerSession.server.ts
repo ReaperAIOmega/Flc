@@ -1,10 +1,17 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
-import { getRequest } from "@tanstack/react-start/server";
+import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 
 import type { OwnerRequest, OwnerView } from "~/adminRequests";
-import { ensureSchema } from "~/customOrders.server";
+import { clientAddressKey, ensureSchema, safeError } from "~/customOrders.server";
 import { sql } from "~/db";
+import {
+  cookieValue,
+  readSession,
+  SESSION_COOKIE_NAME,
+  sessionCookie,
+  signSession,
+} from "~/ownerSessionToken.server";
 
 /**
  * Server-only side of the owner's requests page: the passphrase gate, the
@@ -15,12 +22,18 @@ import { sql } from "~/db";
  * fails closed instead of opening up.
  */
 
-const COOKIE_NAME = "flc_owner_session";
-const SESSION_HOURS = 12;
+export { cookieValue, readSession, SESSION_COOKIE_NAME, sessionCookie, signSession };
 
 /** How many passphrase attempts one address may make per window. */
 const ATTEMPT_MAX = 5;
 const ATTEMPT_WINDOW_MINUTES = 15;
+/** Total attempts per window across every address, so a spoofed key cannot hide. */
+const GLOBAL_ATTEMPT_MAX = 30;
+const GLOBAL_ATTEMPT_KEY = "global:all-attempts";
+
+/** The page size the owner sees, and the hard ceiling the data function enforces. */
+export const REQUESTS_PAGE_SIZE = 50;
+export const REQUESTS_MAX_PAGE_SIZE = 200;
 
 const passcode = (): string | undefined => {
   const value = process.env.OWNER_PASSCODE?.trim();
@@ -29,48 +42,6 @@ const passcode = (): string | undefined => {
 
 /** True when the owner's passphrase secret exists. Without it the page stays shut. */
 export const isOwnerConfigured = (): boolean => passcode() !== undefined;
-
-/** The key the session cookie is signed with: derived from the secret, never stored. */
-const keyFor = (secret: string): Buffer =>
-  createHash("sha256").update(`flc-owner-session:${secret}`).digest();
-
-export const signSession = (expiresAt: number, secret: string): string =>
-  createHmac("sha256", keyFor(secret)).update(String(expiresAt)).digest("hex");
-
-/** True only for a cookie this server signed, that has not expired. */
-export const readSession = (value: string | null, secret: string, now = Date.now()): boolean => {
-  if (!value) return false;
-  const [expiresRaw, signature] = value.split(".");
-  const expiresAt = Number(expiresRaw);
-  if (!signature || !Number.isFinite(expiresAt) || expiresAt <= now) return false;
-  const given = Buffer.from(signature, "hex");
-  const expected = Buffer.from(signSession(expiresAt, secret), "hex");
-  return given.length === expected.length && timingSafeEqual(given, expected);
-};
-
-/** One cookie value out of a Cookie header, or null. */
-export const cookieValue = (header: string | null, name = COOKIE_NAME): string | null => {
-  if (!header) return null;
-  for (const part of header.split(";")) {
-    const [key, ...rest] = part.trim().split("=");
-    if (key === name) return rest.join("=");
-  }
-  return null;
-};
-
-/** The httpOnly, signed session cookie. `Secure` is dropped on plain-http localhost only. */
-export const sessionCookie = (host: string, secret: string): string => {
-  const expiresAt = Date.now() + SESSION_HOURS * 3600_000;
-  const parts = [
-    `${COOKIE_NAME}=${expiresAt}.${signSession(expiresAt, secret)}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Strict",
-    `Max-Age=${SESSION_HOURS * 3600}`,
-  ];
-  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) parts.push("Secure");
-  return parts.join("; ");
-};
 
 /** The cookie to set on this request, or null when the secret is unset. */
 export const sessionCookieFor = (request: Request): string | null => {
@@ -93,15 +64,17 @@ export const passphraseMatches = (candidate: string): boolean => {
   return timingSafeEqual(given, expected);
 };
 
-/** The visitor's address, hashed: attempts are counted without storing the raw IP. */
-export const ipHash = (request: Request): string => {
-  const forwarded = request.headers.get("x-forwarded-for") ?? "";
-  const ip =
-    forwarded.split(",")[0]?.trim() ||
-    request.headers.get("cf-connecting-ip") ||
-    request.headers.get("x-real-ip") ||
-    "unknown";
-  return createHash("sha256").update(ip).digest("hex");
+/**
+ * The visitor's address, hashed: attempts are counted without storing the raw
+ * IP. Shared with the intake form, so both use the address the platform's own
+ * proxy saw rather than whatever the client put in the header.
+ */
+export const ipHash = (request: Request): string => clientAddressKey(request.headers);
+
+/** Owner-private responses are never cached anywhere, by anything. */
+export const markOwnerPrivate = (): void => {
+  setResponseHeader("cache-control", "private, no-store");
+  setResponseHeader("pragma", "no-cache");
 };
 
 let adminSchemaReady: Promise<void> | undefined;
@@ -132,25 +105,50 @@ export const ensureAdminSchema = (): Promise<void> => {
 export const overAttemptLimit = async (hashedIp: string): Promise<boolean> => {
   await ensureAdminSchema();
   const query = sql();
-  await query`insert into owner_passcode_attempts (ip_hash) values (${hashedIp})`;
+  await query`
+    insert into owner_passcode_attempts (ip_hash)
+    values (${hashedIp}), (${GLOBAL_ATTEMPT_KEY})
+  `;
   const [recent] = await query`
-    select count(*)::int as attempts
+    select
+      count(*) filter (where ip_hash = ${hashedIp})::int as attempts,
+      count(*) filter (where ip_hash = ${GLOBAL_ATTEMPT_KEY})::int as total_attempts
     from owner_passcode_attempts
-    where ip_hash = ${hashedIp}
+    where ip_hash in (${hashedIp}, ${GLOBAL_ATTEMPT_KEY})
       and created_at > now() - ${`${ATTEMPT_WINDOW_MINUTES} minutes`}::interval
   `;
   // The counter table only needs the current window.
   await query`delete from owner_passcode_attempts where created_at < now() - interval '1 day'`;
-  return Number(recent?.attempts ?? 0) > ATTEMPT_MAX;
+
+  return (
+    Number(recent?.attempts ?? 0) > ATTEMPT_MAX ||
+    Number(recent?.total_attempts ?? 0) > GLOBAL_ATTEMPT_MAX
+  );
 };
 
 /**
- * Every submitted request, newest first. Dates are formatted in Postgres so the
- * page renders the same string on the server and in the browser.
+ * One page of submitted requests, newest first, with the total. The session is
+ * checked here, at the query boundary, so no caller can reach rows without a
+ * verified owner session — the route check is not the only gate.
  */
-export const listRequests = async (): Promise<OwnerRequest[]> => {
+export const listRequests = async (
+  options: { limit?: number; offset?: number } = {}
+): Promise<{ requests: OwnerRequest[]; total: number; limit: number; offset: number }> => {
+  if (!isOwnerConfigured() || !isOwnerSignedIn()) {
+    throw new Error("owner session required");
+  }
+
+  const requested = Number.isFinite(options.limit) ? Math.floor(Number(options.limit)) : NaN;
+  const limit = Math.min(
+    REQUESTS_MAX_PAGE_SIZE,
+    Math.max(1, Number.isNaN(requested) ? REQUESTS_PAGE_SIZE : requested)
+  );
+  const requestedOffset = Number.isFinite(options.offset) ? Math.floor(Number(options.offset)) : 0;
+  const offset = Math.max(0, Number.isNaN(requestedOffset) ? 0 : requestedOffset);
+
   await ensureAdminSchema();
-  const rows = await sql()`
+  const query = sql();
+  const rows = await query`
     select
       id,
       name,
@@ -166,26 +164,53 @@ export const listRequests = async (): Promise<OwnerRequest[]> => {
       end as consent_at,
       to_char(created_at at time zone 'America/New_York', 'Mon DD, YYYY "at" HH12:MI AM') as received
     from custom_order_requests
-    order by created_at desc
+    order by created_at desc, id desc
+    limit ${limit} offset ${offset}
+  `;
+  const [counted] = await query`
+    select count(*)::int as total from custom_order_requests
   `;
 
-  return rows.map((row) => ({
-    id: String(row.id),
-    name: String(row.name),
-    email: String(row.email),
-    phone: row.phone ? String(row.phone) : null,
-    occasion: String(row.occasion),
-    neededBy: String(row.needed_by),
-    details: String(row.details),
-    marketingConsent: row.marketing_consent === true,
-    marketingConsentAt: row.consent_at ? String(row.consent_at) : null,
-    received: String(row.received),
-  }));
+  return {
+    requests: rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      email: String(row.email),
+      phone: row.phone ? String(row.phone) : null,
+      occasion: String(row.occasion),
+      neededBy: String(row.needed_by),
+      details: String(row.details),
+      marketingConsent: row.marketing_consent === true,
+      marketingConsentAt: row.consent_at ? String(row.consent_at) : null,
+      received: String(row.received),
+    })),
+    total: Number(counted?.total ?? 0),
+    limit,
+    offset,
+  };
 };
 
-/** What the page shows: shut, ask for the passphrase, or the list. */
-export const ownerViewData = async (): Promise<OwnerView> => {
+/** What the page shows: shut, ask for the passphrase, or one page of the list. */
+export const ownerViewData = async (offset = 0): Promise<OwnerView> => {
+  // Every answer from this page is owner-private, including "not configured".
+  markOwnerPrivate();
+
   if (!isOwnerConfigured()) return { state: "not-configured" };
   if (!isOwnerSignedIn()) return { state: "signed-out" };
-  return { state: "signed-in", requests: await listRequests() };
+
+  try {
+    const page = await listRequests({ offset });
+    return {
+      state: "signed-in",
+      requests: page.requests,
+      total: page.total,
+      pageSize: page.limit,
+      offset: page.offset,
+      hasNewer: page.offset > 0,
+      hasOlder: page.offset + page.requests.length < page.total,
+    };
+  } catch (error) {
+    console.error("owner requests could not be listed", safeError(error));
+    return { state: "unavailable" };
+  }
 };

@@ -4,8 +4,8 @@ import { ownerViewData } from "~/ownerSession.server";
 
 /**
  * What the browser may import: the shape of a request and the server function
- * that fetches it. The passphrase, the cookie and the database live in
- * `ownerSession.server.ts`, which never reaches the browser.
+ * that fetches one page of them. The passphrase, the cookie and the database
+ * live in `ownerSession.server.ts`, which never reaches the browser.
  */
 
 export type OwnerRequest = {
@@ -24,9 +24,21 @@ export type OwnerRequest = {
 export type OwnerView =
   | { state: "not-configured" }
   | { state: "signed-out" }
-  | { state: "signed-in"; requests: OwnerRequest[] };
+  | { state: "unavailable" }
+  | {
+      state: "signed-in";
+      requests: OwnerRequest[];
+      total: number;
+      pageSize: number;
+      offset: number;
+      hasNewer: boolean;
+      hasOlder: boolean;
+    };
 
-/** Shut, ask for the passphrase, or the list — decided entirely on the server. */
-export const getOwnerView = createServerFn().handler(
-  async (): Promise<OwnerView> => await ownerViewData()
-);
+/** Shut, ask for the passphrase, or one page of the list — decided on the server. */
+export const getOwnerView = createServerFn()
+  .inputValidator((data: unknown): { offset: number } => {
+    const raw = Number((data as { offset?: unknown } | null | undefined)?.offset ?? 0);
+    return { offset: Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0 };
+  })
+  .handler(async ({ data }): Promise<OwnerView> => await ownerViewData(data.offset));

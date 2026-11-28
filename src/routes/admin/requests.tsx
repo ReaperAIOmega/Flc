@@ -3,9 +3,15 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { getOwnerView, type OwnerRequest } from "~/adminRequests";
 
 export const Route = createFileRoute("/admin/requests")({
-  validateSearch: (search: Record<string, unknown>): { error?: string } => ({
-    error: typeof search.error === "string" ? search.error : undefined,
-  }),
+  validateSearch: (
+    search: Record<string, unknown>
+  ): { error?: string; offset?: number } => {
+    const rawOffset = Number(search.offset);
+    return {
+      error: typeof search.error === "string" ? search.error : undefined,
+      offset: Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : undefined,
+    };
+  },
   head: () => ({
     meta: [
       { title: "Custom Order Requests — First Lady Creations" },
@@ -14,7 +20,9 @@ export const Route = createFileRoute("/admin/requests")({
       { name: "theme-color", content: "#050505" },
     ],
   }),
-  loader: async () => await getOwnerView(),
+  // Only the page offset is in the URL — never a customer value.
+  loaderDeps: ({ search }) => ({ offset: search.offset ?? 0 }),
+  loader: async ({ deps }) => await getOwnerView({ data: { offset: deps.offset } }),
   component: AdminRequests,
 });
 
@@ -97,11 +105,22 @@ function AdminRequests() {
 
         {view.state === "signed-in" ? (
           <section className="mt-8">
-            <p className="text-[0.65rem] uppercase tracking-[0.24em] text-crystal-soft">
-              {view.requests.length === 0
-                ? "No requests yet"
-                : `${view.requests.length} ${view.requests.length === 1 ? "request" : "requests"}`}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[0.65rem] uppercase tracking-[0.24em] text-crystal-soft">
+                {view.total === 0
+                  ? "No requests yet"
+                  : `${view.total} ${view.total === 1 ? "request" : "requests"}`}
+              </p>
+              {/* A plain form, so signing out needs no JavaScript. GET cannot sign out. */}
+              <form method="post" action="/api/admin/logout">
+                <button
+                  type="submit"
+                  className="rounded-full border border-ink-line px-4 py-2 text-[0.6rem] uppercase tracking-[0.24em] text-crystal-soft transition-colors hover:border-gold/60 hover:text-gold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+                >
+                  Sign out
+                </button>
+              </form>
+            </div>
 
             {view.requests.length === 0 ? (
               <div className="mt-4 rounded-sm border border-ink-line bg-ink-soft/60 px-5 py-6">
@@ -117,6 +136,46 @@ function AdminRequests() {
                 ))}
               </ul>
             )}
+
+            {view.hasNewer || view.hasOlder ? (
+              <nav className="mt-6 flex items-center justify-between gap-3">
+                {view.hasNewer ? (
+                  <Link
+                    to="/admin/requests"
+                    search={{ offset: Math.max(0, view.offset - view.pageSize) }}
+                    className="text-[0.6rem] uppercase tracking-[0.24em] text-gold/85 underline-offset-4 hover:underline"
+                  >
+                    &larr; Newer
+                  </Link>
+                ) : (
+                  <span />
+                )}
+                <span className="text-[0.6rem] uppercase tracking-[0.2em] text-crystal-soft/70">
+                  {view.offset + 1}&ndash;{view.offset + view.requests.length} of {view.total}
+                </span>
+                {view.hasOlder ? (
+                  <Link
+                    to="/admin/requests"
+                    search={{ offset: view.offset + view.pageSize }}
+                    className="text-[0.6rem] uppercase tracking-[0.24em] text-gold/85 underline-offset-4 hover:underline"
+                  >
+                    Older &rarr;
+                  </Link>
+                ) : (
+                  <span />
+                )}
+              </nav>
+            ) : null}
+          </section>
+        ) : null}
+
+        {view.state === "unavailable" ? (
+          <section className="mt-8 rounded-sm border border-[#7a3b3b] bg-[#1a0f0f] px-5 py-6">
+            <h2 className="font-display text-xl text-crystal">The requests could not be loaded</h2>
+            <p className="mt-3 text-sm leading-relaxed text-crystal-soft">
+              Something went wrong while reading the requests. Nothing has been changed or lost —
+              please reload the page and try again.
+            </p>
           </section>
         ) : null}
 

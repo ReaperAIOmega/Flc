@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
+import { safeError } from "~/customOrders.server";
 import {
   ipHash,
   isOwnerConfigured,
@@ -39,7 +40,7 @@ export const Route = createFileRoute("/api/admin/session")({
         try {
           if (await overAttemptLimit(ipHash(request))) return back("rate");
         } catch (error) {
-          console.error("owner passphrase attempt could not be counted", error);
+          console.error("owner passphrase attempt could not be counted", safeError(error));
           return back("unavailable");
         }
 
@@ -50,7 +51,12 @@ export const Route = createFileRoute("/api/admin/session")({
 
         return new Response(null, {
           status: 303,
-          headers: { location: PAGE, "set-cookie": cookie, "cache-control": "no-store" },
+          headers: {
+            location: PAGE,
+            "set-cookie": cookie,
+            "cache-control": "private, no-store",
+            pragma: "no-cache",
+          },
         });
       },
     },

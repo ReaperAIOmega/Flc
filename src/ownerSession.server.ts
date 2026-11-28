@@ -3,7 +3,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { getRequest } from "@tanstack/react-start/server";
 
 import type { OwnerRequest, OwnerView } from "~/adminRequests";
-import { ensureSchema } from "~/customOrders";
+import { ensureSchema } from "~/customOrders.server";
 import { sql } from "~/db";
 
 /**

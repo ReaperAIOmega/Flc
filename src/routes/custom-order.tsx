@@ -158,7 +158,18 @@ function CustomOrder() {
             </Link>
           </section>
         ) : (
-          <form onSubmit={onSubmit} noValidate className="mt-9 space-y-6">
+          /* A real HTML form: with JavaScript it submits in place; without it (or
+             before hydration) the browser posts these fields to the server route,
+             which validates, rate limits and stores exactly as the hydrated path
+             does. The method is explicit so customer details can never ride in a
+             query string. */
+          <form
+            method="post"
+            action="/api/custom-order"
+            onSubmit={onSubmit}
+            noValidate
+            className="mt-9 space-y-6"
+          >
             <div>
               <label htmlFor="name" className={labelClass}>
                 Your name

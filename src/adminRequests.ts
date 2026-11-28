@@ -37,7 +37,7 @@ export type OwnerView =
 
 /** Shut, ask for the passphrase, or one page of the list — decided on the server. */
 export const getOwnerView = createServerFn()
-  .inputValidator((data: unknown): { offset: number } => {
+  .validator((data: unknown): { offset: number } => {
     const raw = Number((data as { offset?: unknown } | null | undefined)?.offset ?? 0);
     return { offset: Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0 };
   })

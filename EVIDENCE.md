@@ -26,7 +26,7 @@ merged into `feat/integration`, so no work is stranded on it.
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Typecheck | `npx tsc --noEmit -p tsconfig.json` | No errors in application code. Four pre-existing errors remain in the platform's own `serve.ts` (missing Bun type definitions) — known defect, not ours to fix silently. |
+| Typecheck | `npx tsc --noEmit -p tsconfig.json` | No errors in application code. Six pre-existing errors remain in the platform's own `serve.ts` (missing Bun type definitions) — known defect, not ours to fix silently. **Corrected 2026-11-28: this row said four; the real count is six. Listed individually under "Build reproducibility" below.** |
 | Production build | `bun run build` | Passes, `✓ built in 397ms`. |
 | QR decode | `jsqr` over each finished sign PNG | All three decode to `https://a48e15d52889a5800539b3a8f24b0732.cto.site` |
 | Admin fails closed | GET `/admin/requests` with no `OWNER_PASSCODE` | Renders "not configured yet", no passphrase field, `noindex`. No request data reachable. |
@@ -126,3 +126,101 @@ POST — address bar `/api/custom-order` with no query string, and the "Request 
 - Rate-limit counter rows were cleared between checks (transient counters, no customer data).
   All test rows were deleted; `custom_order_requests` is back to 0 rows.
 - No secret was read, printed or committed; nothing was published.
+
+## Build reproducibility — 2026-11-28
+
+Self-tested by the implementing team. A fresh install must reach the same verdict as our
+locked one, whatever the tool and whatever the lockfile.
+
+### Exact versions pinned (carets removed)
+
+| Package | Was | Now |
+| --- | --- | --- |
+| `@tanstack/react-start` | `^1.158.3` | `1.168.26` |
+| `@tanstack/react-router` | `^1.158.1` | `1.170.16` |
+| `typescript` | `^5.9.3` | `5.9.3` |
+
+The versions are the ones already installed and building here — no framework upgrade.
+`bun.lock` was regenerated with `bun install`; only those three specifiers in its `workspaces`
+block changed, every resolved package version stayed as it was, and `bun.lock` is still tracked
+(`git ls-files | grep lock` → `bun.lock`). Other dependencies keep their carets; they are not
+part of this defect and were left alone.
+
+### `inputValidator` — what the pinned version actually offers
+
+In `@tanstack/react-start` 1.168.26 `createServerFn` exposes **`validator`**, and
+`inputValidator` is a deprecated alias for it: `start-client-core/dist/esm/createServerFn.d.ts`
+lines 98–100 declare `validator: ValidatorFn<…>` followed by `/** @deprecated Use \`validator\`
+instead. */ inputValidator: ValidatorFn<…>`, and the runtime `createServerFn.js` lines 34–35
+bind both names to the same `setValidator`. So `inputValidator` does still exist at 1.168.26 —
+the audit's "missing `inputValidator` and implicit `data`" pair came from a fresh resolution
+picking a newer minor (the registry's latest is `@tanstack/react-start` 1.169.7) where the
+deprecated alias is gone.
+
+Rather than depend on a deprecated alias, both call sites now use the pinned version's real API:
+
+- `src/customOrders.ts:50` — `.validator(parseCustomOrderInput)` (was `.inputValidator(…)`)
+- `src/adminRequests.ts:40` — `.validator((data: unknown): { offset: number } => …)` (was `.inputValidator(…)`)
+
+The validator functions themselves are unchanged, so the server-side validation, the field
+errors and the rate limiting behave exactly as before. No `any`, no `@ts-ignore`, no widened
+signature.
+
+### Commands and results
+
+**In-repo, locked install (this workspace):**
+
+1. `bun install` → exit 0; lockfile specifiers updated to the pins, resolved versions unchanged.
+2. `bunx tsc --noEmit` → **exit 2**, six diagnostics, all in `serve.ts` (listed below).
+3. `bun run build` → **exit 0**, `✓ built in 484ms`.
+
+**Scratch copy A — bun, frozen lockfile** (`/tmp/repro/a`, a copy of the repo without
+`node_modules`, `dist` or `.git`):
+
+1. `bun install --frozen-lockfile` → exit 0, 134 packages,
+   `@tanstack/react-start@1.168.26`, `@tanstack/react-router@1.170.16`, `typescript@5.9.3`.
+2. `bun run build` → exit 0.
+3. `bunx tsc --noEmit` → **exit 2**, the same six `serve.ts` diagnostics, nothing in `src/`.
+
+**Scratch copy B — npm, semver resolved, lockfile ignored** (`/tmp/repro/b`, same copy):
+
+1. `npm install --ignore-scripts` → exit 0, 130 packages; `package-lock.json` resolves
+   `@tanstack/react-start` 1.168.26, `@tanstack/react-router` 1.170.16, `typescript` 5.9.3,
+   `react` 19.3.1, `vite` 8.4.0.
+2. `npm run build` → exit 0, `✓ built in 527ms` / `✓ built in 251ms`.
+3. `npx tsc --noEmit` → **exit 2**, byte-identical six-diagnostic output to A and to the
+   in-repo run.
+
+All three paths reach the same verdict: build passes, type check fails with exactly the six
+diagnostics below, none of them in our source.
+
+### Remaining diagnostics, individually
+
+Identical in all three runs (in-repo, scratch A, scratch B):
+
+1. `serve.ts(28,35)` — TS2339: Property 'dir' does not exist on type 'ImportMeta'.
+2. `serve.ts(41,9)` — TS2868: Cannot find name 'Bun'. (needs Bun type definitions)
+3. `serve.ts(42,3)` — TS2868: Cannot find name 'Bun'.
+4. `serve.ts(46,17)` — TS7006: Parameter 'req' implicitly has an 'any' type.
+5. `serve.ts(49,22)` — TS2868: Cannot find name 'Bun'.
+6. `serve.ts(68,13)` — TS2868: Cannot find name 'Bun'.
+
+**Whose code:** all six are in `serve.ts`, the platform's own Bun server entry point tracked in
+this repo. They come from Bun type definitions not being installed. They are pre-existing and
+outside our source — `src/` produces none.
+
+**One ordering caveat:** on a copy that has not been built yet, `tsc` adds two more —
+`serve.ts(10,21)` and `vercel-entry.ts(13,21)`, both TS2307 "Cannot find module
+'./dist/server/server.js'". Both import the build output, and `dist/` is gitignored, so they
+disappear once `bun run build` (or `npm run build`) has run. Build before type-checking a fresh
+clone, or those two appear and are not a source defect.
+
+### What the type check really is
+
+- `src/` — **clean**, zero diagnostics.
+- `serve.ts` — six diagnostics, pre-existing, platform file.
+- `vercel-entry.ts` — clean once `dist/` exists.
+
+The type check is **not** clean overall and is not claimed to be. What is now true is that it
+is reproducible: a clean checkout with the pinned `package.json` type-checks exactly as ours
+does, on bun with the lock and on npm without it.

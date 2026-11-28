@@ -47,5 +47,5 @@ export const parseCustomOrderInput = (data: unknown): CustomOrderInput => {
 };
 
 export const submitCustomOrder = createServerFn({ method: "POST" })
-  .inputValidator(parseCustomOrderInput)
+  .validator(parseCustomOrderInput)
   .handler(async ({ data }): Promise<CustomOrderResult> => createCustomOrderFromRequest(data));

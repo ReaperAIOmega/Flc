@@ -224,3 +224,135 @@ clone, or those two appear and are not a source defect.
 The type check is **not** clean overall and is not claimed to be. What is now true is that it
 is reproducible: a clean checkout with the pinned `package.json` type-checks exactly as ours
 does, on bun with the lock and on npm without it.
+
+## Release gates 9 and 11 — measured in the deployed environment — 2026-11-30
+
+Both gates were measured against the working deployment
+(`…-dev.cto.site`, the platform's own proxy in front of this app), against the one shared
+database. **No source change was needed:** gate 9 came back safe, so nothing was altered.
+The code measured is `47fbf0b`; this entry is its own commit on `feat/integration`, with
+`main` fast-forwarded to it.
+
+### Gate 9 — what the platform's proxy does with `x-forwarded-for`
+
+**Verdict: per-key rate limiting is not spoofable in production.** The platform's proxy
+**replaces** `x-forwarded-for` with a single hop of its own choosing. A client-supplied
+value never reaches the limiter, so no mitigation was applied and no code changed.
+
+How it was measured. Each probe is a real POST to `/api/custom-order` with unmistakably
+test data (`TEST — delete me`, `…@example.invalid`); the rate-limit table stores the SHA-256
+of the key, so the stored hash is compared with the hash of the forged value computed the
+same way (`sha256(value)` hex, the same expression `clientAddressKey` uses).
+
+Pre-computed hashes used for comparison:
+
+- `sha256("203.0.113.9")` = `d861b7e91033ebc1c1e8e7af3929010158b3241b54ca87ef73e79c32f26400ec`
+- `sha256("198.51.100.7")` = `e183220b699c10a83ca7be3433d228ed0860a5ecf9480f83e9655f16bad58908`
+- `sha256("203.0.113.9, 198.51.100.7")` = `f839dbe971f87e51b5b2b41cdd28c16b0eaeddb6fe26d544c10843324838d874`
+- `sha256("unknown")` = `b23a6a8439c0dde5515893e7c90c1e3233b8616e634470f20dc4928bcf3609bc`
+
+| Probe | Header sent | HTTP | Newest key row in `custom_order_rate_limits` | Matches the forged value? |
+| --- | --- | --- | --- | --- |
+| 1 | `X-Forwarded-For: 203.0.113.9` | 200 | `6d2dcbba1c9cdba9e70c043097dc0f1554b2ab06b7b19b7f0c5abaa3ea67e0a4` | **No** |
+| 2 | none | 200 | `6d2dcbba…67e0a4` | n/a — same key as probe 1 |
+| 3 | `X-Forwarded-For: 203.0.113.9, 198.51.100.7` | 200 | `6d2dcbba…67e0a4` | **No** |
+
+All three probes produced the **identical** key, and the forged values appear in none of
+them. The single-hop probe and the no-header probe agreeing means the key does not depend
+on the header at all; the two-hop probe agreeing means neither hop wins, because neither
+arrives.
+
+To record *what the key did resolve to*, a temporary read-only route
+(`/api/gate9-diag`, GET, returning only hop counts and the resolved key — never a raw
+address) was added to the working site, called, and then deleted before this commit. It
+reported, for a request carrying a forged two-hop chain:
+
+```
+{"seen":{"x-forwarded-for":"hops=1 forged_present=false","x-real-ip":null,
+ "cf-connecting-ip":null,"forwarded":null,"x-vercel-forwarded-for":null,
+ "true-client-ip":null},
+ "resolvedKey":"036ab51f1ab3310cb3f03818971684a736c4373cfe3b5d702d17b45cb7c121ac"}
+```
+
+One hop, and the forged value is gone: **the proxy replaces the header, it does not append
+to it**, and no other client-address header is offered. `git status` after deletion showed
+the route file gone and `src/routeTree.gen.ts` unchanged.
+
+What the key resolved to, honestly: the platform's own view of the client, not ours. It is
+not `sha256` of this machine's public egress address as seen by an outside service
+(`6517b148…8d52c5`), and five requests from this machine produced **two** distinct keys
+(`6d2dcbba…` and `036ab51f…`) — consistent with this host egressing from more than one
+address. That difference cannot be attributed to the platform from here, so it is recorded
+rather than concluded: per-key buckets may be looser than one-per-customer, which is exactly
+why the global cap (`60` per hour, `global:all-intake`) stays in place as a real bound and
+not merely a fallback. Nothing about that is a spoofing risk.
+
+### Gate 11 — a valid submission, end to end
+
+Submitted through the real deployed form (`/custom-order`) in a browser, JavaScript on, so
+the hydrated path (`submitCustomOrder` → `createCustomOrderFromRequest`) is the one
+exercised. Fields: name `TEST — delete me`, email `gate11-e2e@example.invalid`, phone blank,
+details `TEST DATA — end-to-end gate 11 check, delete me. Not a real customer.`, occasion
+`TEST — delete me`, needed by `2027-06-01`. **Marketing consent left unticked.**
+
+The confirmation the customer sees, read from the page after submit:
+
+```
+REQUEST RECEIVED
+Thank you — your custom-order request has been saved. We will be in touch by email within
+a few days to talk through the details.
+```
+
+The stored row (read back from `custom_order_requests`):
+
+```
+id 5050402c-4720-4d36-af17-9fb280c0ccb9
+name TEST — delete me | email gate11-e2e@example.invalid | phone null
+details TEST DATA — end-to-end gate 11 check, delete me. Not a real customer.
+occasion TEST — delete me | needed_by 2027-06-01
+marketing_consent false | marketing_consent_at null
+```
+
+Visible to the owner-side query — the same `select` and formatting `listRequests` uses,
+invoked directly because `OWNER_PASSCODE` is unset (so `listRequests` refuses by design):
+
+```
+name TEST — delete me | needed_by "Jun 01, 2027" | received "Nov 30, 2026 at 02:25 AM"
+marketing_consent false | consent_at null        total 1
+```
+
+The owner page itself, with the passphrase unset, fails closed as intended: *"This page is
+not configured yet — No owner passphrase has been set for this site, so the requests page
+stays closed."* The signed-in view is therefore still unproven and still blocked on the
+`OWNER_PASSCODE` secret.
+
+**Cleanup, counted.** Before any probe: `custom_order_requests` 0 rows, rate-limit table 2
+rows (leftovers from an earlier session, which the app's own two-day cleanup removed during
+probe 1). After the three gate-9 probes and the gate-11 submission: 4 request rows and 8
+rate-limit rows. Deleted by primary key, plus every rate-limit row created by these tests:
+`deleted requests: 4`, `deleted rate-limit rows: 8`, `after: {"req":0,"rl":0}`, and a
+follow-up count of test addresses left `0`. **No synthetic row remains.**
+
+### Type check at this commit
+
+`bunx tsc --noEmit -p tsconfig.json` → the same six diagnostics, all in the platform's own
+`serve.ts`, none in `src/`:
+
+1. `serve.ts(28,35)` — TS2339: Property 'dir' does not exist on type 'ImportMeta'.
+2. `serve.ts(41,9)` — TS2868: Cannot find name 'Bun'.
+3. `serve.ts(42,3)` — TS2868: Cannot find name 'Bun'.
+4. `serve.ts(46,17)` — TS7006: Parameter 'req' implicitly has an 'any' type.
+5. `serve.ts(49,22)` — TS2868: Cannot find name 'Bun'.
+6. `serve.ts(68,13)` — TS2868: Cannot find name 'Bun'.
+
+### Not tested, and why
+
+- The signed-in owner view over HTTP: `OWNER_PASSCODE` is unset, so it cannot be opened.
+  Only the direct owner query above was proven.
+- The live site (`…cto.site`, published) was not exercised: these gates are about the
+  deployed platform and its proxy, which the working deployment already is, and nothing was
+  published.
+- Behaviour from a second real client address: this machine has no second egress to test
+  from, so per-customer bucket stability is recorded as an open question, not a result.
+- A forged `x-forwarded-for` on the *published* host: same platform proxy, but not measured
+  separately, since publishing was out of scope for this task.

@@ -409,8 +409,8 @@ function tabletopBlack(logoUri, logoAspect) {
       ${italic('Custom creations, made to order', { x: cx, y: 1168, size: 54, fill: '#EFE4C8' })}
       <path d="M${cx - 300},1218 L${cx + 300},1218" stroke="url(#goldHoriz)" stroke-width="2"/>
       ${qr.svg}
-      ${caps('SCAN TO EXPLORE', { x: cx, y: 1902, size: 50, fill: 'url(#goldText)', spacing: 0.2 })}
-      ${italic('the collections & custom orders', { x: cx, y: 1962, size: 42, fill: '#DCCFAE' })}
+      ${caps('SCAN TO REQUEST', { x: cx, y: 1902, size: 50, fill: 'url(#goldText)', spacing: 0.2 })}
+      ${italic('a custom piece', { x: cx, y: 1962, size: 42, fill: '#DCCFAE' })}
     </svg>`,
   };
 }
@@ -442,8 +442,8 @@ function tabletopIvory(logoUri, logoAspect) {
       ${italic('Custom creations, made to order', { x: cx, y: 1168, size: 54, fill: '#3A2E1B' })}
       <path d="M${cx - 300},1218 L${cx + 300},1218" stroke="url(#goldHoriz)" stroke-width="2"/>
       ${qr.svg}
-      ${caps('SCAN TO EXPLORE', { x: cx, y: 1902, size: 50, fill: 'url(#goldDeep)', spacing: 0.2 })}
-      ${italic('the collections & custom orders', { x: cx, y: 1962, size: 42, fill: '#3A2E1B' })}
+      ${caps('SCAN TO REQUEST', { x: cx, y: 1902, size: 50, fill: 'url(#goldDeep)', spacing: 0.2 })}
+      ${italic('a custom piece', { x: cx, y: 1962, size: 42, fill: '#3A2E1B' })}
     </svg>`,
   };
 }
@@ -452,7 +452,7 @@ function vendorBanner(logoUri, logoAspect) {
   const W = 7200, H = 18000, cx = W / 2;
   const L = logo(logoUri, { cx, y: 980, w: 5120, aspect: logoAspect });
   const head = fitCaps('ART WITHOUT LIMITS', { maxSize: 430, maxWidth: 5800, spacing: 0.11 });
-  const scan = fitCaps('SCAN TO EXPLORE THE COLLECTIONS', { maxSize: 250, maxWidth: 6000, spacing: 0.11 });
+  const scan = fitCaps('SCAN TO REQUEST A CUSTOM PIECE', { maxSize: 250, maxWidth: 6000, spacing: 0.11 });
   const tail = fitCaps('WHERE CREATIVITY MEETS ELEGANCE', { maxSize: 235, maxWidth: 5800, spacing: 0.14 });
   const qr = qrBlock({ cx, cy: 13950, size: 3150 });
   return {
@@ -473,7 +473,7 @@ function vendorBanner(logoUri, logoAspect) {
       ${italic('Custom creations, made to order', { x: cx, y: 5975, size: 200, fill: '#EFE4C8' })}
       <path d="M${cx - 1900},6260 L${cx + 1900},6260" stroke="url(#goldHoriz)" stroke-width="8"/>
       ${verticalOrnament(cx, 6680, 10920, 2450)}
-      ${caps('SCAN TO EXPLORE THE COLLECTIONS', { x: cx, y: 11540, size: scan.size, fill: 'url(#goldText)', spacing: 0.11 })}
+      ${caps('SCAN TO REQUEST A CUSTOM PIECE', { x: cx, y: 11540, size: scan.size, fill: 'url(#goldText)', spacing: 0.11 })}
       <path d="M${cx - 1800},11840 L${cx + 1800},11840" stroke="url(#goldHoriz)" stroke-width="7"/>
       ${qr.svg}
       ${caps('WHERE CREATIVITY MEETS ELEGANCE', { x: cx, y: 16520, size: tail.size, fill: 'url(#goldText)', spacing: 0.14 })}
@@ -770,7 +770,7 @@ They are named \`UNRELEASED-\` on purpose.
 
 **They must not go to a printer, and must not be released, until the owner has scanned
 one of these signs on a real phone (an iPhone and an Android) and confirmed the QR opens
-the collections page.** Nothing here has been scan-tested on a physical phone yet.
+the custom-order page.** Nothing here has been scan-tested on a physical phone yet.
 
 ## What is in here
 

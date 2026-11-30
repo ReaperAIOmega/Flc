@@ -24,11 +24,17 @@ import {
 
 export { cookieValue, readSession, SESSION_COOKIE_NAME, sessionCookie, signSession };
 
-/** How many passphrase attempts one address may make per window. */
+/** How many passphrase attempts one address may make per window. Secondary bound. */
 const ATTEMPT_MAX = 5;
 const ATTEMPT_WINDOW_MINUTES = 15;
-/** Total attempts per window across every address, so a spoofed key cannot hide. */
-const GLOBAL_ATTEMPT_MAX = 30;
+/**
+ * The primary bound: total attempts per window across every address. A client
+ * that rotates its address gets a fresh per-address bucket each time, so this
+ * counter — which never resets on an address change — is what actually limits
+ * guessing. It is set at the per-address ceiling so no address, and no sequence
+ * of addresses, can buy more than `GLOBAL_ATTEMPT_MAX` attempts per window.
+ */
+const GLOBAL_ATTEMPT_MAX = 5;
 const GLOBAL_ATTEMPT_KEY = "global:all-attempts";
 
 /** The page size the owner sees, and the hard ceiling the data function enforces. */
@@ -120,9 +126,11 @@ export const overAttemptLimit = async (hashedIp: string): Promise<boolean> => {
   // The counter table only needs the current window.
   await query`delete from owner_passcode_attempts where created_at < now() - interval '1 day'`;
 
+  // Global first: it is the bound an address change cannot escape. The
+  // per-address count stays as a secondary check.
   return (
-    Number(recent?.attempts ?? 0) > ATTEMPT_MAX ||
-    Number(recent?.total_attempts ?? 0) > GLOBAL_ATTEMPT_MAX
+    Number(recent?.total_attempts ?? 0) > GLOBAL_ATTEMPT_MAX ||
+    Number(recent?.attempts ?? 0) > ATTEMPT_MAX
   );
 };
 

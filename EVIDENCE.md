@@ -356,3 +356,71 @@ follow-up count of test addresses left `0`. **No synthetic row remains.**
   from, so per-customer bucket stability is recorded as an open question, not a result.
 - A forged `x-forwarded-for` on the *published* host: same platform proxy, but not measured
   separately, since publishing was out of scope for this task.
+
+## Login attempt limit — the global counter is now the real bound — 2026-11-30
+
+**What changed.** `src/ownerSession.server.ts`: `GLOBAL_ATTEMPT_MAX` 30 → **5** per 15-minute window,
+and the global check is evaluated first. The per-address check (`ATTEMPT_MAX` 5) is unchanged and now
+second, as a secondary bound. The global row is still written on every attempt and counted across all
+addresses, so a client that rotates its address no longer gets a fresh allowance with each one: the
+ceiling is 5 attempts per 15 minutes (~20 an hour) whatever address is used, down from 30 per 15 minutes
+(~120 an hour). Because the global ceiling now equals the per-address one, the global counter is never
+the looser of the two — an address change cannot buy anything.
+
+**Before** — `bun run check:attempt-limit`, run against the working site with the old constants:
+
+```
+cleared 0 attempt row(s) already inside the window
+  wrong #1: invalid
+  wrong #2: invalid
+  wrong #3: invalid
+  wrong #4: invalid
+  wrong #5: invalid
+  wrong #6: invalid
+  correct #7: signed in
+global attempts recorded in the window: 7
+FAIL  the correct passphrase after 6 wrong ones
+removed 14 attempt row(s) created by this check
+exit=1
+```
+
+**After** — the same command, new constants, no other change:
+
+```
+cleared 0 attempt row(s) already inside the window
+  wrong #1: invalid
+  wrong #2: invalid
+  wrong #3: invalid
+  wrong #4: invalid
+  wrong #5: invalid
+  wrong #6: rate
+  correct #7: rate
+global attempts recorded in the window: 7
+PASS  the correct passphrase after 6 wrong ones
+  correct on a clean window: signed in
+PASS  the correct passphrase on a clean window
+removed 2 attempt row(s) created by this check
+exit=0
+```
+
+Note that the sixth attempt is already refused: the check blocks once the window count exceeds 5. This
+was measured over HTTP on the working deployment, through the platform's own proxy, so the address
+hashes are the ones the app really sees.
+
+**Test added.** `scripts/attempt-limit-check.ts`, run as `bun run check:attempt-limit`. It POSTs the real
+form endpoint `/api/admin/session` six times with wrong passphrases and then once with the correct one,
+and asserts the correct one is refused (`?error=rate`, no `flc_owner_session` cookie). It also asserts
+the correct passphrase on an empty window still signs in, so the limit cannot lock the owner out of her
+own page. It reads `OWNER_PASSCODE` from the environment and never prints it, and removes the rows it
+creates. Exit code 0 means both assertions passed.
+
+**Cleanup, counted.** Every attempt row created by these runs was deleted; `select count(*) from
+owner_passcode_attempts` → `0`. No request row was created, read or changed.
+
+**Type check.** `bunx tsc --noEmit -p tsconfig.json` → the same six diagnostics, all in the platform's
+own `serve.ts`, none in `src/` or `scripts/`.
+
+**Open, recorded rather than solved.** A blocked attempt is still recorded before the check, so a client
+that keeps hammering keeps the window full and the owner stays locked out while it continues; and the
+ceiling applies to the owner too — five mistypes means waiting out the window. Both are the deliberate
+cost of a global cap and were left as they are.

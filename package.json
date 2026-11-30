@@ -9,6 +9,7 @@
     "start": "bun run serve.ts",
     "publish": "bash ./publish.sh",
     "go-live": "bash ./go-live.sh",
+    "check:attempt-limit": "bun run scripts/attempt-limit-check.ts",
     "format": "bun fmt ."
   },
   "dependencies": {

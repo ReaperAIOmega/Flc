@@ -424,3 +424,97 @@ own `serve.ts`, none in `src/` or `scripts/`.
 that keeps hammering keeps the window full and the owner stays locked out while it continues; and the
 ceiling applies to the owner too — five mistypes means waiting out the window. Both are the deliberate
 cost of a global cap and were left as they are.
+
+## Owner view proven over HTTP on the deployed build — 2026-11-30
+
+Until now the signed-in requests view had only been exercised in-process. This run measured it against
+the deployed working site (`…-dev.cto.site`) with `curl`, so every request went through the platform's
+own proxy and the real server code. `OWNER_PASSCODE` was read from the environment and passed only via
+`--data-urlencode`; it was never echoed, logged or written to a file. Every response body, header and
+cookie value in the transcript below is either a status, a redirect target, a cookie attribute or
+redacted.
+
+**Rows created for the test.** 55 rows in `custom_order_requests` labelled `HTTP-PROOF test row NN`
+(`http-proof-NN@example.invalid`), inserted through the same Neon client the app uses, so that page 1
+(50 rows) and page 2 (5 rows) both exist. No customer row existed before, and none was touched.
+
+**Commands and output.**
+
+```
+$ curl -sS --compressed -o a.html -w 'http_status=%{http_code}\n' <BASE>/admin/requests
+http_status=200
+prompt_shown=1            # "Owner passphrase" form present, no rows
+
+$ curl -sS --compressed -o /dev/null -D b.hdr -c cookies.txt -b cookies.txt \
+    --data-urlencode "passphrase=${OWNER_PASSCODE}" <BASE>/api/admin/session
+http_status=303
+location=/admin/requests
+set_cookie=flc_owner_session=<value redacted>; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200; Secure
+
+$ curl -sS --compressed -o c.html -b cookies.txt <BASE>/admin/requests
+http_status=200
+range=1–50 of 55
+row_names=50 distinct
+first_row=HTTP-PROOF test row 01
+last_row=HTTP-PROOF test row 50
+older_link=href="/admin/requests?offset=50"
+sign_out_form=action="/api/admin/logout"
+consent_given=16
+consent_none=34
+prompt_shown=0
+
+$ curl -sS --compressed -o d.html -b cookies.txt <BASE>/admin/requests?offset=50
+http_status=200
+range=51–55 of 55
+row_names=HTTP-PROOF test row 51 … row 55
+newer_link=href="/admin/requests?offset=0"
+
+$ curl -sS --compressed -o /dev/null -D e.hdr -b cookies.txt -c cookies.txt -X POST <BASE>/api/admin/logout
+http_status=303
+location=/admin/requests
+set_cookie=flc_owner_session=<value redacted>; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure
+
+$ curl -sS --compressed -o e2.html -b cookies.txt <BASE>/admin/requests
+http_status=200
+prompt_shown=1            # the passphrase form is back
+test_rows=0               # no request data in the signed-out response
+
+$ curl -sS --compressed -o /dev/null -w '%{http_code}' <BASE>/api/admin/logout
+http_status=405           # a GET never signs the owner out
+```
+
+`grep` reported "binary file matches" on these pages: the server-rendered document contains a few NUL
+bytes, so the greps above use `-a` and strip React's `<!-- -->` text separators before matching. The
+counts themselves are unaffected.
+
+**The attempt ceiling over real HTTP.** With the counter cleared, six wrong passphrases were posted to
+`/api/admin/session`, then the correct one:
+
+```
+wrong attempt 1 -> http 303 location /admin/requests?error=invalid
+wrong attempt 2 -> http 303 location /admin/requests?error=invalid
+wrong attempt 3 -> http 303 location /admin/requests?error=invalid
+wrong attempt 4 -> http 303 location /admin/requests?error=invalid
+wrong attempt 5 -> http 303 location /admin/requests?error=invalid
+wrong attempt 6 -> http 303 location /admin/requests?error=rate
+correct passphrase (7th) -> http 303 location /admin/requests?error=rate set_cookie_headers=0
+```
+
+So five attempts are accepted and the sixth is refused before the passphrase is compared — including
+when the passphrase typed is the right one, and no session cookie is issued. This is the global bound
+measured against the deployed build, not a unit test of it.
+
+**Cleanup, counted.** All 55 test rows and every attempt row this run created were deleted, and a
+sign-in was re-run afterwards to prove the window was clear:
+
+```
+$ bun run <db helper> clear-requests && … clear-attempts && … count
+custom_order_requests=0 owner_passcode_attempts=0 custom_order_rate_limits=0
+$ curl … --data-urlencode "passphrase=${OWNER_PASSCODE}" …/api/admin/session
+http=303  location: /admin/requests  set-cookie: flc_owner_session=<redacted>; … Max-Age=43200
+```
+
+**Not tested, stated plainly.** The page was read as server-rendered HTML, not in a browser: layout,
+styling, the keyboard flow and the `Link` navigation were not visually checked, and no real iPhone or
+Android has opened it (that remains an owner-side gate). The new pagination and sign-out were exercised
+with `offset=0` and `offset=50` only.

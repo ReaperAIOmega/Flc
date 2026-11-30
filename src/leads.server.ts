@@ -17,8 +17,11 @@ import { isOwnerConfigured, isOwnerSignedIn, markOwnerPrivate } from "~/ownerSes
 /** How many joins one address may make per window, and how long the window is. */
 const RATE_LIMIT_MAX = 5;
 const RATE_LIMIT_WINDOW_MINUTES = 60;
-/** Total joins per window across every address, so one address cannot hide in the crowd. */
-const GLOBAL_RATE_LIMIT_MAX = 60;
+/** Total joins per window across every address, so one address cannot hide in the crowd.
+ *  Raised from 60 to 400 for the two-day market: a busy booth scanning a QR sign can
+ *  plausibly pass 60 joins in an hour, and turning away a real customer to save a
+ *  database row is the wrong trade. The 5-per-address ceiling still bounds a single abuser. */
+const GLOBAL_RATE_LIMIT_MAX = 400;
 const GLOBAL_RATE_KEY = "global:all-joins";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;

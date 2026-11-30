@@ -27,6 +27,7 @@ import jsQR from 'jsqr';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SITE = path.resolve(__dirname, '..');
 const OUT_DIR = path.resolve(SITE, '../design/signs');
+const PDF_DIR = path.resolve(SITE, '../design/print');
 const LOGO_PATH = path.join(SITE, 'public/logo-1.png');
 const FONT_DIR = path.join(__dirname, 'fonts');
 const DPI = 300;
@@ -520,6 +521,143 @@ async function verify(pngBuffer, box) {
   return { decoded: res ? res.data : null, density: meta.density, pixels: `${meta.width}x${meta.height}` };
 }
 
+/* ------------------------------------------------------------- print PDFs */
+
+const PT_PER_IN = 72;
+
+/** Escape a string for a PDF literal (…) string. */
+function pdfText(s) {
+  return String(s)
+    .replace(/[\\()]/g, (m) => `\\${m}`)
+    .replace(/[^\x20-\x7e]/g, '?');
+}
+
+function pdfDate(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return (
+    `D:${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}` +
+    `${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`
+  );
+}
+
+/**
+ * Build a one-page PDF whose page box is the sign's true physical size, with
+ * the rendered raster drawn to fill it. The image is embedded as JPEG
+ * (DCTDecode), so no external PDF library is needed.
+ */
+function buildPdf({ jpeg, pxW, pxH, wIn, hIn, title }) {
+  const wPt = +(wIn * PT_PER_IN).toFixed(2);
+  const hPt = +(hIn * PT_PER_IN).toFixed(2);
+  const content = `q\n${wPt} 0 0 ${hPt} 0 0 cm\n/Im0 Do\nQ\n`;
+
+  const parts = [];
+  const offsets = [];
+  let offset = 0;
+  const put = (chunk) => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'latin1');
+    parts.push(buf);
+    offset += buf.length;
+  };
+  const obj = (num, dict, stream) => {
+    offsets[num] = offset;
+    put(`${num} 0 obj\n${dict}\n`);
+    if (stream) {
+      put('stream\n');
+      put(stream);
+      put('\nendstream\n');
+    }
+    put('endobj\n');
+  };
+
+  put('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(
+    3,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wPt} ${hPt}] /Resources ` +
+      `<< /ProcSet [/PDF /ImageC] /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`,
+  );
+  obj(
+    4,
+    `<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>`,
+    jpeg,
+  );
+  obj(5, `<< /Length ${Buffer.byteLength(content, 'latin1')} >>`, Buffer.from(content, 'latin1'));
+  obj(
+    6,
+    `<< /Title (${pdfText(title)}) /Producer (${pdfText('First Lady Creations sign generator')}) ` +
+      `/CreationDate (${pdfDate()}) >>`,
+  );
+
+  const xrefAt = offset;
+  put(`xref\n0 ${offsets.length}\n`);
+  put('0000000000 65535 f \n');
+  for (let i = 1; i < offsets.length; i++) put(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
+  put(`trailer\n<< /Size ${offsets.length} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`);
+
+  return Buffer.concat(parts);
+}
+
+/** Read a page back out of the written PDF: its page box and its image stream. */
+function readPdf(file) {
+  const buf = fs.readFileSync(file);
+  const text = buf.toString('latin1');
+  const box = /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(text);
+  const img = /\/Subtype \/Image[\s\S]*?\/Length (\d+) >>\nstream\n/.exec(text);
+  if (!box || !img) throw new Error(`unreadable PDF: ${file}`);
+  const start = img.index + img[0].length;
+  const jpeg = buf.subarray(start, start + Number(img[1]));
+  return { bytes: buf.length, wPt: Number(box[1]), hPt: Number(box[2]), jpeg };
+}
+
+/**
+ * Rasterise the PDF page at its print resolution and decode the QR out of it —
+ * i.e. what a printer's RIP and then a phone camera would see, not the SVG.
+ */
+async function decodePdfPageQr({ jpeg, pxW, pxH, srcW, srcH, qrBox, proofDpi, wIn, hIn }) {
+  const rw = Math.round(wIn * proofDpi);
+  const rh = Math.round(hIn * proofDpi);
+  const s = rw / srcW; // qrBox is in the sign's own SVG pixel space
+  let page = jpeg;
+  if (rw !== pxW || rh !== pxH) {
+    page = await sharp(jpeg).resize(rw, rh, { kernel: 'nearest' }).png().toBuffer();
+  }
+  const pad = 4;
+  const left = Math.max(0, Math.floor(qrBox.left * s) - pad);
+  const top = Math.max(0, Math.floor(qrBox.top * s) - pad);
+  const width = Math.min(Math.ceil(qrBox.width * s) + pad * 2, rw - left);
+  const height = Math.min(Math.ceil(qrBox.height * s) + pad * 2, rh - top);
+
+  const { data, info } = await sharp(page)
+    .extract({ left, top, width, height })
+    .resize({ width: 1000, kernel: 'nearest' })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const rgba = new Uint8ClampedArray(info.width * info.height * 4);
+  for (let i = 0, p = 0; i < data.length; i += 3, p += 4) {
+    rgba[p] = data[i];
+    rgba[p + 1] = data[i + 1];
+    rgba[p + 2] = data[i + 2];
+    rgba[p + 3] = 255;
+  }
+  const res = jsQR(rgba, info.width, info.height);
+  return { decoded: res ? res.data : null, raster: `${rw}x${rh}` };
+}
+
+/** Render the sign straight to the resolution the PDF embeds. */
+async function pdfJpeg(spec, embedW) {
+  const png = render(spec.svg, embedW);
+  const meta = await sharp(png).metadata();
+  const jpeg = await sharp(png)
+    .flatten({ background: '#ffffff' })
+    .toColourspace('srgb')
+    .jpeg({ quality: 94, chromaSubsampling: '4:4:4', mozjpeg: true })
+    .toBuffer();
+  return { jpeg, pxW: meta.width, pxH: meta.height };
+}
+
 /* -------------------------------------------------------------------- main */
 
 const { uri, hash } = logoDataUri();
@@ -527,14 +665,47 @@ const logoMeta = await sharp(LOGO_PATH).metadata();
 const aspect = logoMeta.width / logoMeta.height;
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.mkdirSync(PDF_DIR, { recursive: true });
 
 const jobs = [
-  { file: 'flc-tabletop-sign-black-gold.png', spec: tabletopBlack(uri, aspect) },
-  { file: 'flc-tabletop-sign-ivory-gold.png', spec: tabletopIvory(uri, aspect) },
-  { file: 'flc-vendor-banner.png', spec: vendorBanner(uri, aspect) },
+  {
+    file: 'flc-tabletop-sign-black-gold.png',
+    spec: tabletopBlack(uri, aspect),
+    print: {
+      file: 'UNRELEASED-flc-tabletop-sign-black-gold-5x7.pdf',
+      title: 'First Lady Creations — tabletop sign (black & gold)',
+      wIn: 5,
+      hIn: 7,
+      embedDpi: 300,
+    },
+  },
+  {
+    file: 'flc-tabletop-sign-ivory-gold.png',
+    spec: tabletopIvory(uri, aspect),
+    print: {
+      file: 'UNRELEASED-flc-tabletop-sign-ivory-gold-5x7.pdf',
+      title: 'First Lady Creations — tabletop sign (ivory & gold)',
+      wIn: 5,
+      hIn: 7,
+      embedDpi: 300,
+    },
+  },
+  {
+    file: 'flc-vendor-banner.png',
+    spec: vendorBanner(uri, aspect),
+    print: {
+      file: 'UNRELEASED-flc-vendor-banner-24x60.pdf',
+      title: 'First Lady Creations — vendor banner',
+      wIn: 24,
+      hIn: 60,
+      embedDpi: 150, // large-format stock; 150 DPI is the standard for a 24x60 in banner
+    },
+  },
 ];
 
 const report = [];
+const printReport = [];
+
 for (const job of jobs) {
   const png = render(job.spec.svg, job.spec.W);
   const outPath = path.join(OUT_DIR, job.file);
@@ -549,7 +720,94 @@ for (const job of jobs) {
     matches: v.decoded === DESTINATION_URL,
     kb: Math.round(png.length / 1024),
   });
+
+  // --- print-ready PDF at true physical size, then decode its QR back out ---
+  const embedW = Math.round(job.print.wIn * job.print.embedDpi);
+  const { jpeg, pxW, pxH } = await pdfJpeg(job.spec, embedW);
+  const pdf = buildPdf({
+    jpeg,
+    pxW,
+    pxH,
+    wIn: job.print.wIn,
+    hIn: job.print.hIn,
+    title: job.print.title,
+  });
+  const pdfPath = path.join(PDF_DIR, job.print.file);
+  fs.writeFileSync(pdfPath, pdf);
+
+  const back = readPdf(pdfPath);
+  const boxOk =
+    Math.abs(back.wPt - job.print.wIn * PT_PER_IN) < 0.05 &&
+    Math.abs(back.hPt - job.print.hIn * PT_PER_IN) < 0.05;
+  const qr = await decodePdfPageQr({
+    jpeg: back.jpeg,
+    pxW,
+    pxH,
+    srcW: job.spec.W,
+    srcH: job.spec.H,
+    qrBox: job.spec.qrBox,
+    proofDpi: job.print.embedDpi,
+    wIn: job.print.wIn,
+    hIn: job.print.hIn,
+  });
+  printReport.push({
+    file: pdfPath,
+    inches: `${job.print.wIn} x ${job.print.hIn}`,
+    box: `${back.wPt} x ${back.hPt} pt`,
+    boxOk,
+    embedded: `${pxW}x${pxH} px @ ${job.print.embedDpi} DPI`,
+    raster: qr.raster,
+    decoded: qr.decoded,
+    matches: qr.decoded === DESTINATION_URL,
+    kb: Math.round(back.bytes / 1024),
+  });
 }
+
+const readme = `# PRINT FILES — ON HOLD. DO NOT SEND THESE TO A PRINTER YET.
+
+These three PDFs are the print-ready files for the First Lady Creations market signs.
+They are named \`UNRELEASED-\` on purpose.
+
+**They must not go to a printer, and must not be released, until the owner has scanned
+one of these signs on a real phone (an iPhone and an Android) and confirmed the QR opens
+the collections page.** Nothing here has been scan-tested on a physical phone yet.
+
+## What is in here
+
+| File | Physical size |
+| --- | --- |
+${printReport.map((r) => `| \`${r.file.split('/').pop()}\` | ${r.inches} in |`).join('\n')}
+
+Page sizes are true physical size, not scaled: the two tabletop signs are 5 x 7 in
+(360 x 504 pt) and the vendor banner is 24 x 60 in (1728 x 4320 pt). Each page is one
+full-bleed image, no crop marks, no bleed allowance beyond the page edge — tell the
+printer if they want a bleed added.
+
+The banner image is embedded at ${printReport[2]?.embedded.split(' ')[2] || '150'} DPI, which is standard for
+large-format stock; the tabletop signs are embedded at 300 DPI.
+
+## QR check performed when these files were made
+
+Each PDF was written, read back, and its embedded page image rasterised at print
+resolution and decoded with a QR reader. Results at build time:
+
+${printReport.map((r) => `- \`${r.file.split('/').pop()}\` — decoded \`${r.decoded}\` (${r.matches ? 'matches the home URL' : 'DOES NOT MATCH — do not print'})`).join('\n')}
+
+That proves the QR survives the PDF encoding. It does not prove it scans off paper
+under market lighting — only a real phone on a real printed sign does that.
+
+## To regenerate
+
+\`\`\`
+bash scripts/install-deps.sh
+node scripts/make-signs.mjs
+\`\`\`
+
+Regenerating rewrites the PNGs in \`design/signs/\` and these PDFs. If any QR fails to
+decode, the script exits non-zero and writes nothing you should print.
+`;
+
+fs.writeFileSync(path.join(PDF_DIR, 'README.md'), readme);
 
 console.log(`logo  ${LOGO_PATH}`);
 console.log(`logo sha256 ${hash}`);
@@ -560,8 +818,15 @@ for (const r of report) {
       `    decoded QR -> ${r.decoded}\n    matches URL: ${r.matches ? 'YES' : 'NO'}`,
   );
 }
-if (report.some((r) => !r.matches)) {
+for (const p of printReport) {
+  console.log(
+    `${path.basename(p.file)}  ${p.inches} in  page ${p.box}  ${p.kb} KB\n` +
+      `    embedded ${p.embedded}\n    page rasterised ${p.raster} px, QR decoded -> ${p.decoded}\n` +
+      `    page box correct: ${p.boxOk ? 'YES' : 'NO'}   matches URL: ${p.matches ? 'YES' : 'NO'}`,
+  );
+}
+if (report.some((r) => !r.matches) || printReport.some((p) => !p.matches || !p.boxOk)) {
   console.error('QR verification FAILED');
   process.exit(1);
 }
-console.log('All three QRs decode to the destination URL.');
+console.log('All three PNGs and all three print PDFs decode to the destination URL.');

@@ -179,7 +179,10 @@ function AdminRequests() {
           </section>
         ) : null}
 
-        <footer className="mt-10 border-t border-ink-line pt-6">
+        <footer className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-ink-line pt-6">
+          <Link to="/admin/leads" className="text-[0.65rem] uppercase tracking-[0.24em] text-gold/80">
+            Mailing list &rarr;
+          </Link>
           <Link to="/" className="text-[0.65rem] uppercase tracking-[0.24em] text-gold/80">
             ← Back to the site
           </Link>

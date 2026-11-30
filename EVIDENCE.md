@@ -587,3 +587,63 @@ nothing in application code. Production build `bun run build`: passes, `built in
 layout, the file-picker flow, keyboard order and hydration of the forms were not visually checked, and
 no phone has opened them. The write rate limit is wired like the intake but was not load-tested — no
 run pushed it over its ceiling. Nothing is published, so none of this is on the live site yet.
+
+## Mailing list ("Join the list") — 2026-11-30
+
+**Self-tested by the engineer who wrote it; not independent review.** Branch `feat/integration`.
+
+**What exists.** A short "Join the list" form on the landing page (`src/routes/index.tsx`) that asks
+for an email and an **unticked, optional** consent box. Two entry points, one write path: the
+hydrated form calls `submitLead` (`src/leads.ts` → `src/leads.server.ts`), and the plain
+`method="post" action="/api/join-list"` form calls the same `createLead` in
+`src/routes/api/join-list.ts`. Nothing the visitor types is ever put in a URL, a redirect or a log
+line; the no-JavaScript answer is rendered straight back as HTML with `cache-control: no-store`.
+New tables `mailing_list_leads` (email, marketing_consent, marketing_consent_at, created_at) and
+`mailing_list_rate_limits`, created by `ensureLeadSchema()`. `/admin/leads` shows the captured
+addresses, when each joined and the consent badge, newest first, 50 a page, behind the **same**
+`OWNER_PASSCODE` session as `/admin/requests` (the sign-in form posts `next=/admin/leads`).
+Every answer from that page is `private, no-store` + `noindex`, including "not configured", and the
+session is re-checked at the query boundary. Sending nothing: there is no mailer, no inbox.
+
+**Decisions worth knowing.** Rate limiting is the intake's shape: 5 joins per address per hour and
+60 per hour overall, both counted before the insert. An address already on the list is not added
+twice — a case-insensitive unique index on `lower(email)` backs a read-then-update, so a later tick
+records consent that was not given before and never clears consent already given. Consent is
+optional: the address is stored either way, with `marketing_consent_at` stamped only when ticked.
+
+**What was run, and what it printed.** Against the working site
+(`https://a48e15d52889a5800539b3a8f24b0732-dev.cto.site`):
+
+```
+GET  /                             -> form present: method="post" action="/api/join-list",
+                                      name="email", name="marketingConsent" type="checkbox",
+                                      no checked attribute (unticked)
+POST /api/join-list  (no consent)  -> 200 "You are on the list"
+POST /api/join-list  (consent=on)  -> 200; row stored lowercased
+     rows: lead-test-a@example.com  consent false  consent_at null
+           lead-test-b@example.com  consent true   consent_at stamped
+POST /api/join-list  email=not-an-email -> 400, no row written
+GET  /api/join-list                -> 405, "Nothing here", allow: POST
+browser (hydrated form, real key events): type email, tick box, click "Join the list"
+                                   -> confirmation in place, URL still "/" (no query string),
+                                      row lead-test-c@example.com consent true
+GET  /admin/leads (no cookie)      -> 200, "Private page for Porscha Nicole", passphrase field,
+                                      cache-control: private, no-store, pragma: no-cache
+POST /api/admin/session (passphrase + next=/admin/leads) -> 303
+GET  /admin/leads (cookie)         -> 200, "3 addresses", all three emails, 2 "Consent given",
+                                      1 "No marketing consent", private, no-store
+GET  /admin/requests (same cookie) -> 200, unchanged, now links "Mailing list"
+rate ceiling: 8 POSTs from this address -> 6th counted in one bucket refused:
+     "Too many sign-ups from this connection. Please try again in an hour." (400)
+```
+
+**Cleanup, and the state left behind.** Every test row was deleted:
+`mailing_list_leads` 0, `mailing_list_rate_limits` 0, `custom_order_requests` 0, `products` 0.
+`npx tsc --noEmit -p tsconfig.json`: the same six pre-existing `serve.ts` diagnostics and nothing in
+application code. `bun run build`: passes, `✓ built in 970ms`.
+
+**Not tested, stated plainly.** The owner page was read as server-rendered HTML, not in a browser:
+its layout, keyboard order and phone behaviour are unchecked. The per-address bucket is keyed on the
+address the platform proxy reports, which rotates between some requests here, so the demonstrable
+ceiling in that run was the per-address one; the 60-an-hour overall counter was not driven to its
+limit. No real person has joined the list, nothing was emailed, and none of this is published.

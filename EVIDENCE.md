@@ -518,3 +518,72 @@ http=303  location: /admin/requests  set-cookie: flc_owner_session=<redacted>; �
 styling, the keyboard flow and the `Link` navigation were not visually checked, and no real iPhone or
 Android has opened it (that remains an owner-side gate). The new pagination and sign-out were exercised
 with `offset=0` and `offset=50` only.
+
+## Product manager — 2026-11-30 (`feat/integration`)
+
+**Built.** Owner-only product manager behind the existing passphrase session (no second login):
+`/admin/products` (list), `/admin/products/new`, `/admin/products/:id/edit`, all writing through one
+server route `POST /api/admin/products` with an `intent` field (`create` / `save` / `delete` /
+`remove-photo`). Public `/collections` and `/collections/:slug` with honest empty states at 200, and a
+landing-page link to `/collections` that appears only once something is published. Photos live in the
+existing private bucket and are served back through `GET /api/product-photo/:photoId`, so the bucket
+key never reaches the browser. New tables `products`, `product_photos` and
+`product_write_rate_limits`, created by `ensureProductSchema()` through `src/db.ts`. No seed rows.
+
+**Package added (unavoidable):** `@aws-sdk/client-s3@3.1170.0` exactly — the bucket is S3-compatible
+and hand-rolling SigV4 was the riskier option. No paid services, no subscriptions.
+
+**Decisions worth knowing.** `products` carries one column beyond the spec's list, `currency text not
+null default 'USD'`, because the spec asks for a currency the owner sets per product. Prices are stored
+in cents and rendered with `Intl.NumberFormat`, so `185` typed in shows as `$185.00`. A slug is
+generated from the name at create time (numeric suffix on collision) and kept on rename so public links
+do not break. `/api/admin/session` now honours an optional hidden `next` field (plain same-site path
+only) so signing in from the product pages returns there instead of to the requests page. Uploads and
+writes are limited per address (60 an hour) and overall (300 an hour) the same way the intake is.
+
+**What was run, and what it printed.** Against the working site
+(`https://a48e15d52889a5800539b3a8f24b0732-dev.cto.site`) with a generated 60x75 PNG:
+
+```
+GET  /collections                  -> 200, "New pieces are on their way", no piece listed
+GET  /                             -> "View the Collections" count 0
+POST /api/admin/session (passphrase + next=/admin/products)
+                                   -> 303 location: /admin/products, flc_owner_session=<redacted>,
+                                      cache-control: private, no-store
+GET  /admin/products (cookie)      -> "No pieces yet"
+POST /api/admin/products (intent=create, price 185.00, Heritage, published, event stock, stock 3,
+     one photo)                    -> 303 /admin/products?ok=created
+     rows: products 1, product_photos 1, slug "test-piece-qa", price_cents 18500,
+           storage_key products/<id>/<uuid>.png, alt_text = the piece's name
+GET  /collections                  -> 200, piece listed with /api/product-photo/<photo id>
+GET  /api/product-photo/<id>       -> 200, image/png, 151 bytes, sha256 identical to the file sent
+GET  /collections/test-piece-qa    -> 200, $185.00, Heritage, "Request a Custom Piece"
+GET  /                             -> "View the Collections" count 1
+POST intent=save, price 199.50     -> 303 /admin/products/<id>/edit?ok=saved; detail page now $199.50
+POST intent=save, no published     -> 303; /collections 200 + empty state, piece gone;
+                                      /collections/test-piece-qa 200 + empty state; landing link 0;
+                                      /api/product-photo/<id> 404 to the public
+POST intent=delete, no cookie      -> 303 /admin/products?error=signin
+GET  /admin/products (cookie)      -> 200, cache-control: private, no-store
+POST intent=create, photos=@not-an-image.txt (sent as image/png) -> 400
+     "is not a JPEG, PNG or WebP image. Please choose a JPEG, PNG or WebP photo."; products still 1
+POST intent=delete                 -> 303 /admin/products?ok=deleted; /collections 200 + empty state;
+                                      /api/product-photo/<id> 404; products 0, product_photos 0
+```
+
+A second run created a two-photo piece ("Edit Page Check", price 45) and read the pages back:
+`/admin/products/<id>/edit` -> 200 with the name in the form, both photo thumbnails, "Save changes" and
+"Delete permanently"; `/admin/products` -> 200 with the row, `$45.00` and the "Unpublished" badge. It
+was deleted the same way, and the bucket was listed:
+
+```
+objects under products/ = 0    stored object still there = no    products 0, product_photos 0
+```
+
+Typecheck `npx tsc --noEmit -p tsconfig.json`: the same six pre-existing `serve.ts` diagnostics and
+nothing in application code. Production build `bun run build`: passes, `built in 556ms`.
+
+**Not tested, stated plainly.** The owner pages were read as server-rendered HTML, not in a browser:
+layout, the file-picker flow, keyboard order and hydration of the forms were not visually checked, and
+no phone has opened them. The write rate limit is wired like the intake but was not load-tested — no
+run pushed it over its ceiling. Nothing is published, so none of this is on the live site yet.

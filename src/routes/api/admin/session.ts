@@ -11,48 +11,65 @@ import {
 
 const PAGE = "/admin/requests";
 
-const back = (error?: string): Response =>
+/**
+ * Where to send her back to. Only a plain path on this site is accepted, so the
+ * form's hidden field can never turn this route into an open redirect.
+ */
+const returnPath = (value: unknown): string => {
+  const candidate = typeof value === "string" ? value : "";
+  if (!/^\/[A-Za-z0-9._~\-/]*$/.test(candidate) || candidate.startsWith("//")) return PAGE;
+  return candidate;
+};
+
+const back = (to: string, error?: string): Response =>
   new Response(null, {
     status: 303,
-    headers: { location: error ? `${PAGE}?error=${error}` : PAGE },
+    headers: {
+      location: error ? `${to}?error=${error}` : to,
+      "cache-control": "private, no-store",
+      pragma: "no-cache",
+    },
   });
 
 /**
  * Checks the owner's passphrase on the server and, when it matches, sets the
- * signed httpOnly session cookie before sending her back to the requests page.
- * A plain form posts here, so the page works without JavaScript.
+ * signed httpOnly session cookie before sending her back to the page she came
+ * from (the requests page by default). A plain form posts here, so the pages
+ * work without JavaScript.
  */
 export const Route = createFileRoute("/api/admin/session")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        if (!isOwnerConfigured()) return back("unconfigured");
+        if (!isOwnerConfigured()) return back(PAGE, "unconfigured");
 
         let typed = "";
+        let target = PAGE;
         try {
           const form = await request.formData();
           typed = String(form.get("passphrase") ?? "");
+          target = returnPath(form.get("next"));
         } catch {
-          return back("invalid");
+          return back(PAGE, "invalid");
         }
-        if (!typed) return back("invalid");
+        if (!typed) return back(target, "invalid");
 
         try {
-          if (await overAttemptLimit(ipHash(request))) return back("rate");
+          if (await overAttemptLimit(ipHash(request))) return back(target, "rate");
         } catch (error) {
           console.error("owner passphrase attempt could not be counted", safeError(error));
-          return back("unavailable");
+          return back(target, "unavailable");
         }
 
-        if (!passphraseMatches(typed)) return back("invalid");
+        if (!passphraseMatches(typed)) return back(target, "invalid");
 
         const cookie = sessionCookieFor(request);
-        if (!cookie) return back("unconfigured");
+        if (!cookie) return back(PAGE, "unconfigured");
 
         return new Response(null, {
           status: 303,
           headers: {
-            location: PAGE,
+            location: target,
             "set-cookie": cookie,
             "cache-control": "private, no-store",
             pragma: "no-cache",

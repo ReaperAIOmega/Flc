@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import { getPublishedProductCount } from "~/products";
+
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
@@ -19,6 +21,17 @@ export const Route = createFileRoute("/")({
       { name: "theme-color", content: "#050505" },
     ],
   }),
+  // The collections link only appears once the owner has published a piece.
+  loader: async (): Promise<{ publishedCount: number }> => {
+    try {
+      return { publishedCount: await getPublishedProductCount() };
+    } catch (error) {
+      console.error("published product count could not be read", {
+        name: error instanceof Error ? error.name : "UnknownError",
+      });
+      return { publishedCount: 0 };
+    }
+  },
   component: Home,
 });
 
@@ -83,6 +96,8 @@ function PhotoArea({ label }: { label: string }) {
 }
 
 function Home() {
+  const { publishedCount } = Route.useLoaderData();
+
   return (
     <main className="min-h-dvh bg-ink pb-16">
       {/* Digital business card — header */}
@@ -140,6 +155,15 @@ function Home() {
             </svg>
             @firstladycreations_
           </a>
+
+          {publishedCount > 0 ? (
+            <a
+              href="/collections"
+              className="mt-4 text-[0.68rem] uppercase tracking-[0.24em] text-gold/85 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+            >
+              View the Collections
+            </a>
+          ) : null}
         </div>
       </header>
 

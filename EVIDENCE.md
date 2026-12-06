@@ -647,3 +647,20 @@ its layout, keyboard order and phone behaviour are unchecked. The per-address bu
 address the platform proxy reports, which rotates between some requests here, so the demonstrable
 ceiling in that run was the per-address one; the 60-an-hour overall counter was not driven to its
 limit. No real person has joined the list, nothing was emailed, and none of this is published.
+
+## ROSv4 issue #1 review branch
+
+Baseline `792c32b765077a8c86c3aa2f1f182861c2374c82` on `main`, level with `feat/integration`. Existing TanStack Start application and owner session reused. Public release HOLD.
+
+| Check | Command or scope | Observed result |
+| --- | --- | --- |
+| Dependencies | `bun install --frozen-lockfile` | Lockfile restored |
+| Lint, build, type check | `bun run lint`, `bun run build`, `bun run typecheck` | Successful |
+| Automated tests | `bun test` after build | 3 test cases in one file, 65 assertions, zero failures |
+| Built storefront browser checks | Headless Chromium, Playwright and axe-core, 1440×1000 and 390×844 | 12 routes per viewport returned 200, rendered their headings, had zero horizontal overflow and zero axe violations. Keyboard skip link, shop navigation, and submit/clear filters passed on both. |
+| Asset integrity | `sha256sum public/logo-1.png` | `dd233720e58e16569a2512f1e30a7af8369feec0f6c94b94c9fa454c16a1abb1` |
+| Catalog traceability | Repository tree and branch history, releases, workspace, Drive metadata search, and ledger assertion | 34 expected source names accounted for as missing, zero imports |
+
+The automated tests used the built request handler, ephemeral Postgres via PGlite, and mocked Stripe HTTP transport. They exercised owner sign-in and cookie attributes, guest and cross-site restrictions, custom-order intake and status export, SKU promotion and collision rejection, image provenance and visibility, pricing, online stock boundaries, sandbox configuration rejection of live keys, signed webhook validation, duplicate delivery and test-order status. The in-memory DB was closed and discarded. Zero external fixture rows or storage objects were created. Live row counts were inaccessible and no live database was connected.
+
+Phone hardware, screen readers, configured object storage, payment in a real Stripe sandbox and genuine Stripe-to-server webhook delivery were not tested. No deployment command or production migration ran. See [Catalog and release blockers](CATALOG.md).

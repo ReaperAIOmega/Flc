@@ -1,112 +1,73 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import { useState } from "react";
 
-import { formatPrice, getPublishedProduct } from "~/products";
+import { categories } from "~/catalog";
+import { maxQuantity, readCart, writeCart } from "~/cart";
+import { ProductImage, ShopUnavailable } from "~/components/Shop";
+import { pageMeta, StorePage } from "~/components/Storefront";
+import { formatPrice, getPublishedProduct, type PublicProduct } from "~/products";
 
 export const Route = createFileRoute("/collections/$slug")({
-  head: () => ({
-    meta: [
-      { title: "A piece — First Lady Creations" },
-      { name: "theme-color", content: "#050505" },
-    ],
-  }),
-  loader: async ({ params }) => await getPublishedProduct({ data: { slug: params.slug } }),
-  component: ProductPage,
+  loader: async ({ params }) => {
+    const product = await getPublishedProduct({ data: { slug: params.slug } });
+    if (!product) throw notFound();
+    return product;
+  },
+  head: ({ loaderData }) => loaderData ? {
+    meta: pageMeta(loaderData.name, loaderData.description.slice(0, 155) || "Explore this First Lady Creations piece."),
+  } : {},
+  errorComponent: ShopUnavailable,
+  component: () => {
+    const product = Route.useLoaderData();
+    return <ProductPage key={product.id} product={product} />;
+  },
 });
 
-function EmptyState() {
-  return (
-    <section className="rounded-sm border border-ink-line bg-ink-soft/60 px-6 py-10 text-center">
-      <h2 className="font-display text-xl leading-snug text-crystal">
-        This piece is not on the site right now
-      </h2>
-      <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-crystal-soft">
-        New pieces are on their way — request a custom piece in the meantime, and Porscha Nicole will
-        talk it through with you personally.
-      </p>
-      <Link
-        to="/custom-order"
-        className="mt-6 inline-flex items-center justify-center rounded-full bg-gold px-7 py-3.5 text-[0.72rem] font-medium uppercase tracking-[0.22em] text-ink transition-colors hover:bg-gold-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
-      >
-        Request a Custom Piece
-      </Link>
-    </section>
-  );
-}
+function ProductPage({ product }: { product: PublicProduct }) {
+  const [sku, setSku] = useState(product.variants.find((v) => v.available)?.sku ?? product.variants[0].sku);
+  const [message, setMessage] = useState("");
+  const variant = product.variants.find((v) => v.sku === sku) ?? product.variants[0];
 
-function ProductPage() {
-  const product = Route.useLoaderData();
+  function addToCart() {
+    const lines = readCart();
+    const existing = lines.find((line) => line.sku === variant.sku);
+    const quantity = (existing?.quantity ?? 0) + 1;
+    if (quantity > Math.min(variant.available, maxQuantity)) {
+      setMessage("Your cart already contains the available quantity.");
+      return;
+    }
+    if (existing) existing.quantity = quantity;
+    else lines.push({ sku: variant.sku, quantity });
+    setMessage(writeCart(lines) ? "Added to your cart." : "Your cart could not be saved.");
+  }
 
   return (
-    <main className="min-h-dvh bg-ink pb-16">
-      <header className="px-5 pt-10 pb-6">
-        <div className="mx-auto w-full max-w-md">
-          <Link to="/collections" className="text-[0.65rem] uppercase tracking-[0.24em] text-gold/80">
-            ← The Collections
+    <StorePage title={product.name} intro={product.collection}>
+      <div className="store-detail">
+        <div className="store-gallery">
+          {product.photos.map((photo, index) => <ProductImage key={photo.id} photo={photo}
+            name={product.name} eager={index === 0} />)}
+        </div>
+        <section className="store-panel store-copy" aria-label="Piece details">
+          <Link to="/category/$category" params={{ category: product.category }} search={{}}>
+            {categories[product.category].label}
           </Link>
-        </div>
-      </header>
-
-      <section className="px-5">
-        <div className="mx-auto w-full max-w-md">
-          {product === null ? (
-            <EmptyState />
-          ) : (
-            <article>
-              {product.photos.length > 0 ? (
-                <ul className="space-y-3">
-                  {product.photos.map((photo, index) => (
-                    <li key={photo.id} className="overflow-hidden rounded-sm border border-ink-line">
-                      <img
-                        src={`/api/product-photo/${photo.id}`}
-                        alt={photo.alt || product.name}
-                        className="aspect-[4/5] w-full object-cover"
-                        loading={index === 0 ? "eager" : "lazy"}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-
-              <div className="mt-6 border-t border-gold/25 pt-6">
-                <p className="text-[0.55rem] uppercase tracking-[0.28em] text-gold/80">
-                  {product.collection}
-                </p>
-                <h1 className="mt-3 font-display text-2xl leading-snug text-crystal">
-                  {product.name}
-                </h1>
-                <p className="mt-3 text-lg text-gold-light">
-                  {formatPrice(product.priceCents, product.currency)}
-                </p>
-                {product.description ? (
-                  <p className="mt-5 whitespace-pre-line text-sm leading-relaxed text-crystal-soft">
-                    {product.description}
-                  </p>
-                ) : null}
-              </div>
-
-              <div className="mt-8 rounded-sm border border-ink-line bg-ink-soft/60 px-5 py-6 text-center">
-                <p className="text-sm leading-relaxed text-crystal-soft">
-                  Want something made just for you? Every piece can be made to order.
-                </p>
-                <Link
-                  to="/custom-order"
-                  className="mt-5 inline-flex items-center justify-center rounded-full bg-gold px-7 py-3.5 text-[0.72rem] font-medium uppercase tracking-[0.22em] text-ink transition-colors hover:bg-gold-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
-                >
-                  Request a Custom Piece
-                </Link>
-              </div>
-            </article>
-          )}
-        </div>
-      </section>
-
-      <footer className="mt-12 px-5">
-        <div className="mx-auto w-full max-w-md border-t border-ink-line pt-8 text-center">
-          <Link to="/" className="text-[0.65rem] uppercase tracking-[0.24em] text-gold/80">
-            ← Back to the site
-          </Link>
-        </div>
-      </footer>
-    </main>
+          <p>{product.description}</p>
+          <dl><dt>Dimensions</dt><dd>{product.dimensions}</dd></dl>
+          <label>Finish and options<select value={sku} onChange={(e) => { setSku(e.target.value); setMessage(""); }}>
+            {product.variants.map((v) => <option key={v.sku} value={v.sku}>{v.label}</option>)}
+          </select></label>
+          <p>{formatPrice(variant.priceCents, product.currency)}</p>
+          <p className="store-muted">{variant.available ? "Available for online selection" : "Unavailable online"}</p>
+          <div className="store-actions">
+            <button type="button" className="store-button primary" disabled={!variant.available} onClick={addToCart}>Add to Cart</button>
+            <Link className="store-button" to="/cart">View Cart</Link>
+          </div>
+          <p role="status">{message}</p>
+          {product.customization && <p>{product.customization}</p>}
+          <Link to="/custom-order">Inquire about customization</Link>
+        </section>
+      </div>
+    </StorePage>
   );
 }

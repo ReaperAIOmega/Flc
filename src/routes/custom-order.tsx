@@ -211,7 +211,7 @@ function CustomOrder() {
 
             <div>
               <label htmlFor="phone" className={labelClass}>
-                Phone <span className="normal-case tracking-normal text-crystal-soft/60">(optional)</span>
+                Phone <span className="normal-case tracking-normal text-crystal-soft">(optional)</span>
               </label>
               <input
                 id="phone"

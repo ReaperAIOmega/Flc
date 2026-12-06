@@ -8,7 +8,6 @@ import type {
   AdminProductSummary,
   AdminProductsView,
   Currency,
-  PublicPhoto,
   PublicProduct,
 } from "~/products";
 import { isCollection, isCurrency } from "~/products";
@@ -719,69 +718,39 @@ export const currentAddressKey = (): string => addressKeyFor(getRequest());
  * Public queries — always scoped to published pieces
  * ------------------------------------------------------------------ */
 
-const groupRows = (rows: Record<string, unknown>[]): PublicProduct[] => {
-  const byId = new Map<string, PublicProduct>();
-  for (const row of rows) {
-    const id = String(row.product_id);
-    let product = byId.get(id);
-    if (!product) {
-      product = {
-        id,
-        name: String(row.name),
-        slug: String(row.slug),
-        priceCents: Number(row.price_cents ?? 0),
-        currency: String(row.currency ?? "USD"),
-        description: String(row.description ?? ""),
-        collection: String(row.collection),
-        photos: [],
-      };
-      byId.set(id, product);
-    }
-    if (row.photo_id) {
-      const photo: PublicPhoto = { id: String(row.photo_id), alt: String(row.alt_text ?? "") };
-      product.photos.push(photo);
-    }
+const publicCatalog = async (slug: string | null): Promise<PublicProduct[]> => {
+  if (!process.env.DATABASE_URL) return [];
+  try {
+    const rows = await sql()`
+      select p.id, p.name, p.slug, p.currency, p.description, p.collection,
+             p.category, p.dimensions, p.customization,
+        (select json_agg(json_build_object('id', ph.id, 'alt', r.alt_text, 'kind', r.kind)
+                         order by ph.sort_order, ph.id)
+         from product_photos ph join flc_photo_reviews r on r.photo_id = ph.id
+         where ph.product_id = p.id and r.approved) as photos,
+        (select json_agg(json_build_object('sku', v.sku, 'label', v.label,
+                         'priceCents', v.price_cents, 'available', least(v.available, 20))
+                         order by v.price_cents, v.sku)
+         from flc_public_variants v where v.product_id = p.id) as variants
+      from flc_public_products p
+      where (${slug}::text is null or p.slug = ${slug})
+      order by p.created_at desc, p.id desc
+    `;
+    return rows.map((row) => ({
+      id: row.id, name: row.name, slug: row.slug, currency: row.currency,
+      description: row.description, collection: row.collection, category: row.category,
+      dimensions: row.dimensions, customization: row.customization,
+      photos: row.photos, variants: row.variants,
+      priceCents: row.variants[0].priceCents,
+    }));
+  } catch (error) {
+    if (safeError(error).code === "42P01") return [];
+    throw error;
   }
-  return [...byId.values()];
 };
 
-/** Every published piece, newest first. No session, no unpublished rows. */
-export const publishedProducts = async (): Promise<PublicProduct[]> => {
-  await ensureProductSchema();
-  const rows = await sql()`
-    select p.id as product_id, p.name, p.slug, p.price_cents, p.currency,
-           p.description, p.collection,
-           ph.id as photo_id, ph.alt_text
-    from products p
-    left join product_photos ph on ph.product_id = p.id
-    where p.published = true
-    order by p.created_at desc, p.id desc, ph.sort_order asc
-  `;
-  return groupRows(rows);
-};
-
-/** One published piece by slug, or null — an unpublished or unknown slug looks the same. */
-export const publishedProduct = async (slug: string): Promise<PublicProduct | null> => {
-  if (!slug) return null;
-  await ensureProductSchema();
-  const rows = await sql()`
-    select p.id as product_id, p.name, p.slug, p.price_cents, p.currency,
-           p.description, p.collection,
-           ph.id as photo_id, ph.alt_text
-    from products p
-    left join product_photos ph on ph.product_id = p.id
-    where p.published = true and p.slug = ${slug}
-    order by ph.sort_order asc
-  `;
-  return groupRows(rows)[0] ?? null;
-};
-
-/** How many pieces are published, so the landing page only links once there is one. */
-export const publishedProductCount = async (): Promise<number> => {
-  await ensureProductSchema();
-  const [counted] = await sql()`select count(*)::int as total from products where published = true`;
-  return Number(counted?.total ?? 0);
-};
+export const publishedProducts = () => publicCatalog(null);
+export const publishedProduct = async (slug: string) => (await publicCatalog(slug))[0] ?? null;
 
 /**
  * The stored object behind one photo id. Published pieces only, unless the
@@ -791,7 +760,7 @@ export const photoObject = async (
   photoId: string
 ): Promise<{ key: string } | null> => {
   if (!UUID_SHAPE.test(photoId)) return null;
-  await ensureProductSchema();
+  if (!process.env.DATABASE_URL) return null;
   const owner = isOwnerConfigured() && isOwnerSignedIn();
   const query = sql();
   const [row] = owner
@@ -799,11 +768,20 @@ export const photoObject = async (
         select ph.storage_key from product_photos ph
         where ph.id = ${photoId}::uuid limit 1
       `
-    : await query`
-        select ph.storage_key from product_photos ph
-        join products p on p.id = ph.product_id
-        where ph.id = ${photoId}::uuid and p.published = true
-        limit 1
-      `;
+    : await publicPhotoKey(photoId);
   return row ? { key: String(row.storage_key) } : null;
 };
+
+async function publicPhotoKey(photoId: string) {
+  try {
+    return await sql()`
+      select ph.storage_key from product_photos ph
+      join flc_public_products p on p.id = ph.product_id
+      join flc_photo_reviews r on r.photo_id = ph.id and r.approved
+      where ph.id = ${photoId}::uuid
+    `;
+  } catch (error) {
+    if (safeError(error).code === "42P01") return [];
+    throw error;
+  }
+}

@@ -126,3 +126,13 @@ the owner approves. The architecture honours that:
 
 The only cost the MVP could add is the database, and that is existing platform
 infrastructure rather than a new vendor.
+
+## Issue #1 implementation on the review branch
+
+The baseline above records the original design. The review branch extends it in place. The public shop uses the existing `/collections` and `/collections/$slug` routes, with category pages under `/category/$category`. It reuses the custom-order form and mailing-list flow and adds the cart, informational and market pages. The preview emits `noindex, nofollow`; public deployment remains on HOLD.
+
+Store Operations at `/admin/operations` uses the existing owner session. The reviewed migration in `migrations/001_storefront.sql` adds catalog metadata, SKUs and inventory, photo approval, custom-order status and test payment records to the existing FLC Postgres schema. Public reads and image access use the verification views. Legacy products remain editable and retain UUIDs and slugs. Legacy products without completed review are withheld from the expanded catalog. Without the proposed migration, the public catalog is empty and operations remains unavailable.
+
+The cart stores SKU and quantity only in the browser. The server reads current catalog prices, currencies and allocation from Postgres before starting a hosted Stripe sandbox session. The sandbox flow is owner-only. A server snapshot and Stripe idempotency key support retrying a test attempt. Signed events update sandbox payment status without altering stock or triggering fulfillment. PostgreSQL fixture tests exercise the built application's SSR and HTTP handler with an in-memory database and mocked Stripe transport.
+
+See [Catalog reconciliation and release status](CATALOG.md) for asset count, schema and credential dependencies, owner steps, and release blockers.

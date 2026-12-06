@@ -220,6 +220,10 @@ function AdminProducts() {
         ) : null}
 
         <footer className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-ink-line pt-6">
+          <Link to="/admin/operations" search={{}} className="block mb-4 text-sm text-gold-light underline">
+            Store Operations
+          </Link>
+
           <Link to="/" className="text-[0.65rem] uppercase tracking-[0.24em] text-gold/80">
             ← Back to the site
           </Link>

@@ -615,7 +615,7 @@ function readPdf(file) {
  * Rasterise the PDF page at its print resolution and decode the QR out of it —
  * i.e. what a printer's RIP and then a phone camera would see, not the SVG.
  */
-async function decodePdfPageQr({ jpeg, pxW, pxH, srcW, srcH, qrBox, proofDpi, wIn, hIn }) {
+async function decodePdfPageQr({ jpeg, pxW, pxH, srcW, qrBox, proofDpi, wIn, hIn }) {
   const rw = Math.round(wIn * proofDpi);
   const rh = Math.round(hIn * proofDpi);
   const s = rw / srcW; // qrBox is in the sign's own SVG pixel space

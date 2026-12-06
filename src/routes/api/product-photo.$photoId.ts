@@ -49,7 +49,7 @@ export const Route = createFileRoute("/api/product-photo/$photoId")({
           headers: {
             "content-type": contentTypeForKey(object.key),
             "content-length": String(bytes.byteLength),
-            "cache-control": owner ? "private, no-store" : "public, max-age=600",
+            "cache-control": owner ? "private, no-store" : "public, max-age=0, must-revalidate",
             "x-content-type-options": "nosniff",
           },
         });

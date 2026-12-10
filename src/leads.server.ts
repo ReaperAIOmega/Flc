@@ -176,7 +176,7 @@ export const createLeadFromRequest = async (data: LeadInput): Promise<LeadResult
  * checked here, at the query boundary, so no caller can read rows without a
  * verified owner session.
  */
-const listLeads = async (
+export const listLeads = async (
   options: { limit?: number; offset?: number } = {}
 ): Promise<{ leads: OwnerLead[]; total: number; limit: number; offset: number }> => {
   if (!isOwnerConfigured() || !isOwnerSignedIn()) {

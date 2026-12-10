@@ -1,11 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 
+import type { Category, photoKinds } from "~/catalog";
+import type { Variant } from "~/cart";
+
 import {
   adminProductEditor,
   adminProductsView,
   ownerGate,
   publishedProduct,
-  publishedProductCount,
   publishedProducts,
 } from "~/products.server";
 
@@ -51,7 +53,7 @@ export const formatPrice = (cents: number, currency: string): string => {
 };
 
 /** What the public pages need about one photo. */
-export type PublicPhoto = { id: string; alt: string };
+export type PublicPhoto = { id: string; alt: string; kind?: (typeof photoKinds)[number] };
 
 /** A published product, as `/collections` and `/collections/:slug` show it. */
 export type PublicProduct = {
@@ -63,6 +65,10 @@ export type PublicProduct = {
   description: string;
   collection: string;
   photos: PublicPhoto[];
+  category: Category;
+  dimensions: string;
+  customization: string | null;
+  variants: Variant[];
 };
 
 /** One row of the owner's product list. */
@@ -137,8 +143,3 @@ export const getPublishedProduct = createServerFn()
     slug: String((data as { slug?: unknown } | null | undefined)?.slug ?? ""),
   }))
   .handler(async ({ data }): Promise<PublicProduct | null> => await publishedProduct(data.slug));
-
-/** How many products are published, so the landing page knows whether to link. */
-export const getPublishedProductCount = createServerFn().handler(
-  async (): Promise<number> => await publishedProductCount()
-);

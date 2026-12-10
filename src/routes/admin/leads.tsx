@@ -103,6 +103,7 @@ function AdminLeads() {
         {view.state === "signed-in" ? (
           <section className="mt-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
+              <a href={`/api/admin/operations?export=leads&offset=${view.offset}`} className="inline-flex min-h-11 items-center px-3 text-sm text-gold underline focus-visible:outline-2 focus-visible:outline-gold">Export this page as CSV</a>
               <p className="text-[0.65rem] uppercase tracking-[0.24em] text-crystal-soft">
                 {view.total === 0
                   ? "No one has joined yet"

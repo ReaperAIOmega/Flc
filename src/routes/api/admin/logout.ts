@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { clearSessionCookie } from "~/ownerSessionToken.server";
+import { FormRequestError, requireSameOrigin } from "~/requestSecurity.server";
 
 const PAGE = "/admin/requests";
 
@@ -18,14 +19,21 @@ const privateHeaders = (extra: Record<string, string> = {}): Record<string, stri
 export const Route = createFileRoute("/api/admin/logout")({
   server: {
     handlers: {
-      POST: async ({ request }) =>
-        new Response(null, {
+      POST: async ({ request }) => {
+        try {
+          requireSameOrigin(request);
+        } catch (error) {
+          if (error instanceof FormRequestError) return error.response();
+          throw error;
+        }
+        return new Response(null, {
           status: 303,
           headers: privateHeaders({
             location: PAGE,
             "set-cookie": clearSessionCookie(new URL(request.url).host),
           }),
-        }),
+        });
+      },
       GET: async () =>
         new Response("Use the Sign out button on the requests page.", {
           status: 405,

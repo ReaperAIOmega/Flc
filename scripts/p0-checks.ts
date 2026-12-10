@@ -10,8 +10,9 @@
 import { createHash } from "node:crypto";
 
 import { neon } from "@neondatabase/serverless";
+import { integrationTarget } from "./integration-target";
 
-const BASE = process.env.CHECK_BASE_URL ?? "http://localhost:3000";
+const BASE = integrationTarget();
 const ACTION = "/api/custom-order";
 const TEST_DOMAIN = "@example.invalid";
 

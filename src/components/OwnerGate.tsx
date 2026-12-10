@@ -47,7 +47,7 @@ export function PassphraseForm({ next, error }: { next: string; error?: string }
           type="submit"
           className="mt-5 w-full rounded-full border border-gold/60 bg-gold/10 px-6 py-3.5 text-[0.7rem] uppercase tracking-[0.24em] text-gold transition-colors hover:border-gold hover:bg-gold/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
         >
-          Unlock products
+          Unlock owner access
         </button>
       </form>
     </section>

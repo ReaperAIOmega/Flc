@@ -28,6 +28,10 @@ Production deadline 18 December 2026. Public launch: Winter Wonderland Craft & V
 - Work on a feature branch, then fast-forward `main`.
 
 ## Evidence, not claims
+
+Current execution records are linked in HANDOFF.md. Use package-lock.json with npm ci (Node 24.15+); Bun remains the production runtime. Do not create a second independent dependency lock. Run build before typecheck and the built-handler fixture tests. Use FLC_LOCAL_PREVIEW=1 for direct localhost Vite development; the existing CTO TLS proxy retains HMR port 443 by default.
+
+The expanded operator execution order requires reviewed pull requests. Keep work on isolated review branches and keep production on HOLD until acceptance; do not advance main merely because a feature is implemented. Never run legacy mutating integration checks against business data: they require an explicitly disposable database and target.
 `EVIDENCE.md` records what was run, what it printed, and what was **not** tested. Every claim of "works" in a report must point at a command and its output. If something was verified only by reading server-rendered HTML, say exactly that. If a phone or browser was never opened, say that too.
 
 Delete every test row and test object you create. Leave `custom_order_requests`, `custom_order_rate_limits`, `owner_passcode_attempts` and any product tables at their real counts, and state the counts in your report.

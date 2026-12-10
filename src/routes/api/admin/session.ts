@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { safeError } from "~/customOrders.server";
+import { FormRequestError, readBoundedForm, requireSameOrigin } from "~/requestSecurity.server";
 import {
   ipHash,
   isOwnerConfigured,
@@ -46,10 +47,12 @@ export const Route = createFileRoute("/api/admin/session")({
         let typed = "";
         let target = PAGE;
         try {
-          const form = await request.formData();
+          requireSameOrigin(request);
+          const form = await readBoundedForm(request);
           typed = String(form.get("passphrase") ?? "");
           target = returnPath(form.get("next"));
-        } catch {
+        } catch (error) {
+          if (error instanceof FormRequestError) return error.response();
           return back(PAGE, "invalid");
         }
         if (!typed) return back(target, "invalid");

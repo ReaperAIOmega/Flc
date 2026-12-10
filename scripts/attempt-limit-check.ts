@@ -9,9 +9,9 @@
  */
 
 import { neon } from "@neondatabase/serverless";
+import { integrationTarget } from "./integration-target";
 
-const BASE =
-  process.env.CHECK_BASE_URL ?? "https://a48e15d52889a5800539b3a8f24b0732-dev.cto.site";
+const BASE = integrationTarget();
 const ACTION = "/api/admin/session";
 const WRONG_ATTEMPTS = 6;
 const WINDOW = "15 minutes";
@@ -36,7 +36,7 @@ const post = async (passphrase: string): Promise<{ status: number; location: str
   const response = await fetch(`${BASE}${ACTION}`, {
     method: "POST",
     redirect: "manual",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: BASE },
     body: new URLSearchParams({ passphrase }).toString(),
   });
   return {

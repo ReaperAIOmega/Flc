@@ -1,120 +1,43 @@
-# First Lady Creations — Deployment
+# Deployment and recovery
 
-## Environments
+December 10, 2026: review branch only. No production deployment, DNS change, secret rotation or production migration was executed. The existing CTO hosting project and production domain are not independently verified in this workspace. Do not run publish.sh or go-live.sh until the owner explicitly authorizes the accepted release.
 
-| Environment | Purpose | Who ships |
-| --- | --- | --- |
-| Working site | Dev server on port 3000, managed by the platform. Edits hot-reload instantly. | Engineer — check work here. |
-| Live site | What the public sees. | Lead only, via a successful publish. |
+## Reproducible installation and verification
 
-Nothing reaches the public until the lead publishes. The team does not run
-`publish` or `start` scripts against the working site: that replaces the working
-server and breaks it.
+Use Node 24.15 or newer and the single committed package-lock.json. Install with npm ci, then run npm run build, npm run typecheck, npm run lint, npm run test:security and the fixture suite (bun test tests/storefront.test.ts). GitHub Actions runs these checks; build must precede typechecking/tests because route types and the handler are generated. npm audit must be reviewed. The install is npm-based because Bun's installer fails/crashes in this Windows sandbox; Bun remains the existing production runtime. Do not create a parallel bun.lock.
 
-## Environment variables
+Production serving remains bun run serve.ts with dist/client plus dist/server/server.js on port 3000. Existing deployment helpers now install with npm ci, so the hosting image also needs Node/npm. Their Linux port-takeover and publication behavior has not been rehearsed here. Do not start them against the working CTO server merely to test a local build.
 
-Secrets live in the owner's Settings → Secrets and arrive as environment variables
-in **both** environments. Never commit them, never put them in a `.env` file —
-`.env` is not published, so a value that only lives there is missing in production.
+## Environment configuration
 
-| Variable | Required by | Current state |
-| --- | --- | --- |
-| `DATABASE_URL` | Custom-order intake (insert `order_requests`). | **Unset.** The intake cannot store anything until the lead provisions the database. |
-| Stripe keys (e.g. `STRIPE_SECRET_KEY`) | Checkout / deposits — post-MVP. | **Unset.** No payments code is in the tree. |
+Store secrets in the existing hosting platform's secret settings. Never commit .env files or print values. Local absence says nothing about the deployed environment.
 
-Rules that keep this simple:
+| Setting | Purpose |
+| --- | --- |
+| DATABASE_URL | Existing FLC Postgres; separate disposable staging/fixture data |
+| OWNER_PASSCODE | Unique high-entropy single-owner secret; rotate before release |
+| STORAGE_ENDPOINT_URL, STORAGE_BUCKET, STORAGE_ACCESS_KEY_ID, STORAGE_SECRET_ACCESS_KEY, optional STORAGE_REGION | Existing private photo storage |
+| PUBLIC_SITE_URL | Exact owned public HTTPS origin; required for rewritten-host proxy origin checks and print QR generation |
+| FLC_SANDBOX_CHECKOUT=enabled | Explicit owner-only sandbox gate |
+| FLC_SANDBOX_ORIGIN | Exact external sandbox HTTPS origin |
+| STRIPE_SANDBOX_KEY | Restricted test key only, never a live key |
+| STRIPE_SANDBOX_WEBHOOK_SECRET | Signature secret for /api/checkout/webhook |
 
-- Read secrets with `process.env.NAME` in **server-only** code (a `createServerFn`
-  handler or `src/routes/api/*`). Never in a component, never in client code.
-- Values read at build time (`import.meta.env`, anything `VITE_*`) are baked into
-  the bundle and only change on the next publish. Secrets therefore must not be
-  `VITE_*` names.
-- Check one is present without printing it:
-  `test -n "$DATABASE_URL" && echo set`.
-- Saving or deleting a secret restarts the live site with the new value within
-  seconds — no publish needed for server-side reads.
+Register sandbox events checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed and checkout.session.expired. Verify delivery in Stripe. A mocked transport is not real sandbox verification. Do not configure live payments as part of this review.
 
-## Build and serve
+## Staging and migration sequence
 
-The site is a standard TanStack Start app; the platform builds and runs it with the
-scripts already in `package.json`. Do not replace them.
+1. Identify the approved FLC project, database, private bucket and current deployed commit; record configuration names and access status only.
+2. Snapshot the approved staging database and inventory schema/legacy counts. Verify restoration in a separate disposable target. Never connect unrelated databases.
+3. Initialize existing product/intake tables in staging, then review/apply migrations/001_storefront.sql. Preserve UUIDs/slugs and verify constraints against real legacy data. This migration is not idempotent; use a migration ledger or explicit precondition check, never blindly re-run it.
+4. Configure secrets and origin settings. Run actual owner, intake, lead, upload/publication, export and Stripe sandbox acceptance. Delete only synthetic test rows/objects and record real counts. Legacy integration scripts require ISOLATED_TEST_DATABASE=1 and explicit CHECK_BASE_URL because they clear counters; never target business data.
+5. Run combined mobile/browser acceptance and scan first-party /connect. Rehearse backup, restore, monitoring and rollback; record evidence and resource owners.
+6. Obtain approved policies/assets, credential rotation and owner acceptance of the exact commit. Only then request release authorization. Keep main and feat/integration synchronized after reviewed acceptance.
 
-```bash
-bun install          # restore dependencies from bun.lock
-bun run build        # vite build → dist/client (assets) + dist/server/server.js (SSR handler)
-bun run start        # bun run serve.ts → 0.0.0.0:3000
-```
+## Rollback and reliability acceptance
 
-- `serve.ts` pins `PORT=3000` and `HOST=0.0.0.0` on purpose: the public URL is
-  reverse-proxied to port 3000, and Bun auto-loads `.env`, so honouring
-  `process.env.PORT` would let a stray value move the site off the proxied port.
-- `idleTimeout` is 255s. Keep that line: with Bun's 10s default a handler that waits
-  on an external service dies mid-flight and the visitor gets an empty 502.
-- Static assets are served from `dist/client` first; everything else goes to the SSR
-  handler.
-- Runtime logs are written to `.run/` (gitignored).
-- `vite.config.ts` denies serving `.env*`, key material, `.run/` and `.git/`, and
-  only allows files inside the site directory. Keep those settings when editing it.
+Retain the last known-good source commit and built artifact, plus a verified encrypted database snapshot under existing infrastructure controls. Application rollback alone is not a database rollback; a pre-migration app may not understand the new schema. Rehearse restore without overwriting customer data, document the operator and expected recovery time, and verify request/order counts after recovery. Actual backup retention, monitoring/alert delivery, TLS/DNS, CI secrets and hosting rollback controls are UNKNOWN until platform access is provided. No invented assurance is recorded.
 
-`dist/`, `node_modules/`, `.run/`, `.tanstack/` and the generated
-`src/routeTree.gen.ts` are gitignored — a clean clone is rebuilt by the three
-commands above, nothing is lost.
+Production still needs atomic stock/order fulfillment, refund/reconciliation and customer notifications. Sandbox order status does not satisfy those requirements. See LAUNCH_READINESS.md before any publication.
 
-## Version control and export
-
-- Canonical repository: `https://github.com/ReaperAIOmega/Flc`, added as `origin`.
-  It exists but is empty, and **this team has no GitHub credential yet**, so
-  nothing is pushed. The local repo is the source of truth.
-- `main` holds the site and these docs. `feat/frontend` and `feat/integration` are
-  working branches cut from it: frontend for pages, photography and brand polish;
-  integration for the intake, database and payments work.
-- A full offline copy, all branches included, is exported with:
-
-  ```bash
-  git bundle create /home/team/shared/exports/flc-canonical.bundle --all
-  ```
-
-## Recovery
-
-**Rebuild the repo from the bundle** (new computer, wiped disk, or a fresh clone
-before GitHub access exists):
-
-```bash
-git clone /home/team/shared/exports/flc-canonical.bundle flc-site
-cd flc-site
-git remote add origin https://github.com/ReaperAIOmega/Flc
-bun install
-bun run build
-bun run start
-```
-
-Cloning a bundle creates its own `origin` pointing at the bundle file; re-point it
-as above. Verify the bundle is intact first with
-`git bundle verify /home/team/shared/exports/flc-canonical.bundle`.
-
-**Working site won't start.**
-
-1. `free -m`, `df -h`, `ps aux` — an exhausted disk or memory looks like a dead
-   server, and `bun install` on a full disk fails in confusing ways. Clear
-   `dist/`, `node_modules/` and old logs to reclaim space, then reinstall.
-2. Port 3000 held by a stale process: `lsof -iTCP:3000 -sTCP:LISTEN`. `serve.ts`
-   frees the port itself on start; a leftover process is safe to stop.
-3. Build fails on a missing `src/routeTree.gen.ts`: it is generated — run
-   `bun run build` (or the dev server) to regenerate, don't hand-write it.
-4. Still failing after cleanup and a fresh terminal: restart the computer. Files in
-   `/home` survive; processes do not.
-
-**Site up but the intake fails.** Check `DATABASE_URL` is set
-(`test -n "$DATABASE_URL" && echo set`) and that the database is reachable. Without
-it the form must show a clear "request not sent" message — never a fake success.
-
-**Lost secrets.** They are held in Settings → Secrets, not in the repo. Re-save the
-value there; the live site picks it up within seconds. There is nothing to restore
-from git.
-
-**Git refuses the repo** ("dubious ownership") — the `.git` directory is owned by a
-different user than the shell. Add the exception once:
-
-```bash
-git config --global --add safe.directory /home/team/shared/site
-```
+For direct local browser development, set FLC_LOCAL_PREVIEW=1 before npm run dev -- --port 3011 --host 127.0.0.1. Omit it on the existing TLS-proxied CTO host, which retains port-443 HMR. Local preview is not a production deployment.

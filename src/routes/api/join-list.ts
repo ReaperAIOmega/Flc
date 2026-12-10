@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { clientAddressKey } from "~/customOrders.server";
 import { createLead } from "~/leads.server";
 import { type LeadResult, parseLeadInput } from "~/leads";
+import { FormRequestError, readBoundedForm } from "~/requestSecurity.server";
 
 /**
  * The plain-HTML target of the "Join the list" form. The form posts here with
@@ -114,12 +115,13 @@ export const Route = createFileRoute("/api/join-list")({
       POST: async ({ request }) => {
         let raw: Record<string, string> = {};
         try {
-          const form = await request.formData();
+          const form = await readBoundedForm(request);
           raw = {
             email: String(form.get("email") ?? ""),
             marketingConsent: form.get("marketingConsent") === "on" ? "on" : "",
           };
-        } catch {
+        } catch (error) {
+          if (error instanceof FormRequestError) return error.response();
           return new Response(
             page(
               "Your email was not added",

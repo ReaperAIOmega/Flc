@@ -19,7 +19,7 @@ export default defineConfig({
     // The dev server is reachable through the TLS proxy, so the HMR websocket
     // must dial back on 443, not the dev port. If the socket can't connect,
     // pages still serve — hot reload degrades, never breaks.
-    hmr: { clientPort: 443 },
+    hmr: process.env.FLC_LOCAL_PREVIEW === "1" ? {} : { clientPort: 443 },
     // The dev server can serve source files; never let it serve local secrets,
     // and never let it serve anything outside the site dir. Gotchas this list
     // encodes: a custom `deny` REPLACES Vite's defaults (so .git must be

@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { getFile } from "~/files";
-import { isOwnerConfigured, isOwnerSignedIn } from "~/ownerSession.server";
 import { contentTypeForKey, photoObject } from "~/products.server";
 
 /**
@@ -14,7 +13,6 @@ export const Route = createFileRoute("/api/product-photo/$photoId")({
   server: {
     handlers: {
       GET: async ({ params }) => {
-        const owner = isOwnerConfigured() && isOwnerSignedIn();
         const notFound = (): Response =>
           new Response("Photo not found.", {
             status: 404,
@@ -41,7 +39,18 @@ export const Route = createFileRoute("/api/product-photo/$photoId")({
         }
         if (!object) return notFound();
 
-        const bytes = await getFile(object.key);
+        let bytes: Uint8Array | null;
+        try {
+          bytes = await getFile(object.key);
+        } catch (error) {
+          console.error("photo storage unavailable", {
+            name: error instanceof Error ? error.name : "UnknownError",
+          });
+          return new Response("The photo could not be loaded just now.", {
+            status: 503,
+            headers: { "cache-control": "private, no-store", "content-type": "text/plain; charset=utf-8" },
+          });
+        }
         if (!bytes) return notFound();
 
         return new Response(bytes as unknown as BodyInit, {
@@ -49,7 +58,10 @@ export const Route = createFileRoute("/api/product-photo/$photoId")({
           headers: {
             "content-type": contentTypeForKey(object.key),
             "content-length": String(bytes.byteLength),
-            "cache-control": owner ? "private, no-store" : "public, max-age=600",
+            // Publication can be revoked at any time. Shared caches must never
+            // replay a formerly public photo after the owner unpublishes it.
+            "cache-control": "private, no-store",
+            vary: "Cookie",
             "x-content-type-options": "nosniff",
           },
         });

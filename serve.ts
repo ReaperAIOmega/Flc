@@ -8,6 +8,7 @@
 // runs as the same user (root, or the one unprivileged user of an untrusted
 // box), so the takeover needs no sudo, and an untrusted box has none.
 import handler from "./dist/server/server.js";
+import { staticAssetPath } from "./src/staticPath";
 
 // Pinned, NOT read from the environment. The published preview URL
 // (<label>.<PUBLIC_SITE_DOMAIN>) is reverse-proxied to 0.0.0.0:3000 inside the
@@ -45,8 +46,9 @@ const takeOverPort = async (): Promise<void> => {
     idleTimeout: IDLE_TIMEOUT,
     async fetch(req) {
       const { pathname } = new URL(req.url);
-      if (pathname !== "/") {
-        const file = Bun.file(CLIENT_DIR + pathname);
+      const assetPath = staticAssetPath(CLIENT_DIR, pathname);
+      if (pathname !== "/" && assetPath) {
+        const file = Bun.file(assetPath);
         if (await file.exists()) return new Response(file);
       }
       // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the built server entry default-exports a Bun fetch handler, and the dist import is untyped.

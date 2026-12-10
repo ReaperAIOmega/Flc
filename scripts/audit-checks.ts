@@ -11,6 +11,7 @@
 import { readFile } from "node:fs/promises";
 
 import { neon } from "@neondatabase/serverless";
+import { integrationTarget } from "./integration-target";
 
 import {
   clearSessionCookie,
@@ -19,7 +20,7 @@ import {
   signSession,
 } from "../src/ownerSessionToken.server";
 
-const BASE = process.env.CHECK_BASE_URL ?? "http://localhost:3000";
+const BASE = integrationTarget();
 const TEST_DOMAIN = "@example.invalid";
 
 let failures = 0;
@@ -97,7 +98,7 @@ check(
 );
 
 // ------------------------------------------------------------ 4. logout, POST only
-const logoutPost = await fetch(`${BASE}/api/admin/logout`, { method: "POST", redirect: "manual" });
+const logoutPost = await fetch(`${BASE}/api/admin/logout`, { method: "POST", redirect: "manual", headers: { origin: BASE } });
 const cleared = logoutPost.headers.get("set-cookie") ?? "";
 check("4 POST /api/admin/logout redirects back to the requests page", logoutPost.status === 303, `status ${logoutPost.status}`);
 check(

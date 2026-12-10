@@ -647,3 +647,63 @@ its layout, keyboard order and phone behaviour are unchecked. The per-address bu
 address the platform proxy reports, which rotates between some requests here, so the demonstrable
 ceiling in that run was the per-address one; the 60-an-hour overall counter was not driven to its
 limit. No real person has joined the list, nothing was emailed, and none of this is published.
+
+## ROSv4 issue #1 review branch
+
+Baseline `792c32b765077a8c86c3aa2f1f182861c2374c82` on `main`, level with `feat/integration`. Existing TanStack Start application and owner session reused. Public release HOLD.
+
+| Check | Command or scope | Observed result |
+| --- | --- | --- |
+| Dependencies | `bun install --frozen-lockfile` | Lockfile restored |
+| Lint, build, type check | `bun run lint`, `bun run build`, `bun run typecheck` | Successful |
+| Automated tests | `bun test` after build | 3 test cases in one file, 65 assertions, zero failures |
+| Built storefront browser checks | Headless Chromium, Playwright and axe-core, 1440×1000 and 390×844 | 12 routes per viewport returned 200, rendered their headings, had zero horizontal overflow and zero axe violations. Keyboard skip link, shop navigation, and submit/clear filters passed on both. |
+| Asset integrity | `sha256sum public/logo-1.png` | `dd233720e58e16569a2512f1e30a7af8369feec0f6c94b94c9fa454c16a1abb1` |
+| Catalog traceability | Repository tree and branch history, releases, workspace, Drive metadata search, and ledger assertion | 34 expected source names accounted for as missing, zero imports |
+
+The automated tests used the built request handler, ephemeral Postgres via PGlite, and mocked Stripe HTTP transport. They exercised owner sign-in and cookie attributes, guest and cross-site restrictions, custom-order intake and status export, SKU promotion and collision rejection, image provenance and visibility, pricing, online stock boundaries, sandbox configuration rejection of live keys, signed webhook validation, duplicate delivery and test-order status. The in-memory DB was closed and discarded. Zero external fixture rows or storage objects were created. Live row counts were inaccessible and no live database was connected.
+
+Phone hardware, screen readers, configured object storage, payment in a real Stripe sandbox and genuine Stripe-to-server webhook delivery were not tested. No deployment command or production migration ran. See [Catalog and release blockers](CATALOG.md).
+
+## Independent combined review — December 10, 2026
+
+Baseline: main/feat/integration 792c32b765077a8c86c3aa2f1f182861c2374c82. Initial connector inspection returned three branches and no issues/PRs. After the client date advanced to December 10, a fresh fetch discovered codex/flc-issue-1 at 82e9792 and draft PR #2 / issue #1. That exact implementation was merged on the isolated codex/production-hardening-20261130 branch; neither shared branch was advanced. Repository permissions returned admin/maintain/pull/push/triage true. No direct CTO.new conversation occurred.
+
+Security remediation: react-start 1.168.26 was affected by critical GHSA-qx66-fv34-fjm8, confirmed against the TanStack maintainer advisory. Pinned react-start 1.168.60 and matching router 1.170.41; resolved start-server-core 1.169.39. Added exact-origin checks to native owner POSTs, streamed form bounds, safe static paths, uncacheable photo delivery with storage outage handling, CSV formula neutralization/consent-bearing page exports, permanent /connect and configured QR target. Retained PR #2's gated owner-only sandbox. No live payments were enabled.
+
+Environment: Windows workspace, Node 24.15.0, npm 11.12.1, Bun 1.4.5 runtime. Bun install --frozen-lockfile failed with EBADF temporary-directory errors; Bun 1.3.14's installer crashed. Those are failures, not successful frozen installs. Adopted one package-lock.json/npm ci install path, retained Bun serving, and updated build/publish install helpers. Initial npm install resolved Vite 8.4.0 within the existing range. No competing app/framework/hosting was created.
+
+Commands and observed results after integrating PR #2 and security fixes:
+
+```
+npm ci --cache ../npm-cache
+  added 248 packages; audited 255 packages; found 0 vulnerabilities; exit 0
+npm run build
+  client and SSR builds pass; build_exit=0
+npm run typecheck
+  exit 0, no diagnostics (original six serve.ts diagnostics fixed by runtime types)
+npm run lint
+  exit 0, no findings
+npm run test:security
+  10 tests, 10 pass, 0 fail
+bun test tests/storefront.test.ts   # Bun 1.4.5, after build
+  3 pass, 0 fail, 74 expect() calls
+npm audit
+  found 0 vulnerabilities
+Get-FileHash public/logo-1.png -Algorithm SHA256
+  DD233720E58E16569A2512F1E30A7AF8369FEEC0F6C94B94C9FA454C16A1ABB1
+```
+
+The combined lint dependencies initially added eight moderate findings; upgrading eslint to 10.16.0 and typescript-eslint to 8.75.0 cleared them. The first combined fixture run failed on a five-second setup timeout; a later run failed on the five-second integration-test timeout. Setup/test ceilings are now 30/60 seconds; the final Bun 1.4.5 run passed in 11.95 seconds (integration 2965ms). A supplementary Bun 1.3.14 run also passed 3/74 but printed a Windows home-directory EPERM diagnostic; it is not the CI runtime. No failing result is represented as a pass.
+
+Security tests exercise foreign and sibling origin denial, null/missing provenance, configured proxy origins, native multipart/urlencoded parsing, oversized streams despite omitted/false Content-Length, cancellation, CSV formulas/quotes, encoded/static path traversal, signed-session mutation/expiry/rotation and required HTTPS QR target. Fixture tests use an in-memory PGlite database via mocked Neon transport and a mocked Stripe transport, exercising the built request handler. New integration assertions include foreign-origin login/product/operations/logout refusal, oversized product-form refusal, /connect and paginated inquiry CSV consent fields. This is NOT real Stripe E2E testing.
+
+Browser: CUA in-app browser on local Vite at http://127.0.0.1:3011. Visually inspected desktop homepage and 320x760 mobile homepage/custom-order/cart; checked unconfigured owner operations renders closed. The first direct-local preview showed HMR failures due the existing forced TLS 443 setting and cart stayed loading. Added FLC_LOCAL_PREVIEW=1 to use local HMR; after reload/navigation the cart rendered “Your cart is empty” with customer payments disabled. Original browser log entries remained in history; no fresh errors were returned in the last inspected entries. Measured all ten header/footer navigation targets: width >=44 and height 44 CSS pixels after the fix; document width 305 versus viewport 320, no horizontal overflow on that page. At 320px the nav wraps, intentionally retaining target size. This was a desktop browser viewport, NOT a physical phone. No authenticated owner visual flow or upload picker was tested against real infrastructure. No full combined axe/performance/broken-link run is claimed; prior PR #2 browser evidence above belongs to its author and earlier commit.
+
+Limited secret-pattern scan of tracked TS/TSX/JSON/Markdown for common live keys/private keys returned no matches (git grep quiet exit 1); tracked .env/key-file list was empty. This is not a comprehensive secret-scanner certification. git diff --check showed no whitespace errors, only Windows LF/CRLF conversion notices.
+
+Real-host credentials were absent in this local process (presence checks only). No connection to the actual FLC DB/bucket or real Stripe account was attempted. Real row/object counts are UNKNOWN. The fixture DB is memory-only and closed by afterAll, removing every synthetic row; no real data or storage object was created or deleted. No production migration, external notification, paid service, public deployment or DNS change was executed. Backup/restore, monitoring, proxy-origin behavior, production auth and real phone/event connectivity remain acceptance gates.
+
+Coordination: opened issues #3 (approved staging verification) and #4 (customer payment/fulfillment and launch inputs). CTO_COORDINATION.md contains the specific corrective instructions and role ownership. No CTO account assignment or direct communication was fabricated. GitHub Actions verification workflow is added; its execution status must be reported separately after push/PR.
+
+Native Git push failed because Windows Git Credential Manager could not launch (MSYS access denied; no username available with interactive prompts disabled). Connected GitHub permissions remain writable. The verified tree is being transferred with GitHub Git-object tools, preserving PR #2 ancestry. Local hardening commits d97ec2c and b63af1d are retained; a connector-created commit may have a different commit ID even when its source tree is byte-identical. This is transport fallback, not a claim that native push succeeded.

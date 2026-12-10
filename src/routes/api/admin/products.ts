@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { isOwnerConfigured, isOwnerSignedIn } from "~/ownerSession.server";
 import { writeResponse } from "~/productWriteResponse";
+import { FormRequestError, readBoundedForm, requireSameOrigin } from "~/requestSecurity.server";
 import {
   addressKeyFor,
   createProduct,
@@ -58,8 +59,10 @@ export const Route = createFileRoute("/api/admin/products")({
 
         let form: FormData;
         try {
-          form = await request.formData();
-        } catch {
+          requireSameOrigin(request);
+          form = await readBoundedForm(request, 49 * 1024 * 1024);
+        } catch (error) {
+          if (error instanceof FormRequestError) return error.response();
           return unreadable(LIST);
         }
 

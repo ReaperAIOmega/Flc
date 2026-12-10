@@ -23,6 +23,7 @@ import QRCode from 'qrcode';
 import { Resvg } from '@resvg/resvg-js';
 import sharp from 'sharp';
 import jsQR from 'jsqr';
+import { qrTarget } from './qr-target.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SITE = path.resolve(__dirname, '..');
@@ -32,7 +33,7 @@ const LOGO_PATH = path.join(SITE, 'public/logo-1.png');
 const FONT_DIR = path.join(__dirname, 'fonts');
 const DPI = 300;
 
-const DESTINATION_URL = 'https://a48e15d52889a5800539b3a8f24b0732.cto.site';
+const DESTINATION_URL = qrTarget(process.env.PUBLIC_SITE_URL);
 
 /* ------------------------------------------------------------------ palette */
 
@@ -615,7 +616,7 @@ function readPdf(file) {
  * Rasterise the PDF page at its print resolution and decode the QR out of it —
  * i.e. what a printer's RIP and then a phone camera would see, not the SVG.
  */
-async function decodePdfPageQr({ jpeg, pxW, pxH, srcW, srcH, qrBox, proofDpi, wIn, hIn }) {
+async function decodePdfPageQr({ jpeg, pxW, pxH, srcW, qrBox, proofDpi, wIn, hIn }) {
   const rw = Math.round(wIn * proofDpi);
   const rh = Math.round(hIn * proofDpi);
   const s = rw / srcW; // qrBox is in the sign's own SVG pixel space

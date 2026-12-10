@@ -1,0 +1,29 @@
+name: Verify
+on:
+  pull_request:
+  push:
+    branches: [main, feat/integration]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:security
+      - run: npm test
+      - run: npm audit --audit-level=high
+      - name: Verify approved artwork
+        run: echo 'dd233720e58e16569a2512f1e30a7af8369feec0f6c94b94c9fa454c16a1abb1  public/logo-1.png' | sha256sum --check

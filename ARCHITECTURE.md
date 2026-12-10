@@ -1,128 +1,36 @@
-# First Lady Creations — Architecture
+# First Lady Creations architecture
 
-Status: current as of the baseline commit on `main`. This describes what the code
-does today, and the design for the parts the event MVP still needs. Anything marked
-**designed, not built** does not exist in the repo yet.
+Current combined review branch, December 10, 2026. main remains at 792c32b until review. This branch incorporates draft PR #2 (82e9792); production is on HOLD.
 
-## Stack
+## Stack and boundaries
 
-| Layer | Choice | Notes |
-| --- | --- | --- |
-| Framework | TanStack Start 1.158 (`@tanstack/react-start`) | Full-stack React: file routes, SSR, server functions and API routes in one process on port 3000. |
-| UI | React 19 | Function components, no component library. |
-| Build | Vite 8 + `vite-tsconfig-paths` | `vite build` emits `dist/client` (static assets) and `dist/server/server.js` (portable fetch handler). |
-| Styling | Tailwind CSS 4 via `@tailwindcss/vite` | Tokens declared in `src/styles/app.css` under `@theme`; no `tailwind.config.js`. |
-| Runtime / serve | Bun (`serve.ts`) | Binds `0.0.0.0:3000`, `idleTimeout` 255s, frees the port before binding so a restart never collides. |
-| Language | TypeScript 5.9 | Strict, path alias `~/*` → `src/*`. |
-| Data | Postgres via `DATABASE_URL` | **Not provisioned yet** — the variable is unset in both environments. |
-| Payments | None yet | Stripe is the intended processor (owner already holds the account); no keys in the environment. |
+TanStack Start 1.168.60, React 19, matching React Router 1.170.41, Vite 8, Tailwind 4, TypeScript 5.9.3. Existing Bun production runtime and port 3000 remain. Node 24.15+ and package-lock.json/npm ci are the reproducible install/check toolchain. Bun installation failed under this Windows sandbox, so bun.lock is replaced, not maintained alongside an independently resolved lock.
 
-Dependencies are pinned in `bun.lock`. Nothing in the stack is a paid service or a
-new subscription.
+Postgres uses @neondatabase/serverless through src/db.ts. Existing environment is not accessible here. Owner photos use the existing private S3-compatible bucket through src/files.ts. No new database, paid subscription, hosting project or competing architecture was created.
 
-## Brand layer
+## Features and routes
 
-`src/styles/app.css` is the single source of brand truth:
+- /: approved master artwork, founder information, collection navigation and lead capture. Logo hash remains governed by AGENTS.md.
+- /collections, /category/$category, /collections/$slug: searchable/filterable storefront and verified product details. src/catalog.ts and src/cart.ts share rules; unapproved products stay hidden.
+- /cart: browser cart; quote API validates server-side variant price, currency and available online stock.
+- /custom-order and POST /api/custom-order: durable inquiry, server validation and database-backed rate limits; hydrated server function shares the write path.
+- /about, /contact, /faq, /care, /policies, /event: customer information; policies are incomplete drafts. Global noindex is intentional during release HOLD and must be reviewed at acceptance.
+- /connect: permanent NFC/QR entry redirect to /. Physical URLs must use the approved owned HTTPS domain, never the CTO preview hostname. Source attribution is not implemented.
+- /admin/requests, /admin/leads, /admin/products, /admin/products/new, /admin/products/$id/edit, /admin/operations: shared owner gate. Operations handles variants/SKUs, pricing/costs, QC, event allocation, image provenance and inquiry status.
+- /api/admin/operations: existing export/write endpoint, extended with paginated lead/inquiry exports. src/csv.ts is the single CSV encoder. Every query checks authorization again.
+- /api/product-photo/$photoId: controlled photo lookup and object streaming, private/no-store even for currently public photos.
+- /api/checkout/session and /api/checkout/webhook: owner-only restricted-key sandbox checkout and signature-verified test status updates. No public/live customer payment, real inventory reservation/decrement, fulfillment, refund or notification pipeline exists.
 
-- **Black ground** — `--color-ink` `#050505`, `--color-ink-soft` `#0b0b0b`,
-  `--color-ink-line` `#1f1d18`.
-- **Metallic gold** — `--color-gold` `#c9a227`, `--color-gold-light` `#e6c86a`,
-  `--color-gold-deep` `#8a6f16`.
-- **Crystal silver** — `--color-crystal` `#e9ebf0`, `--color-crystal-soft` `#a7adba`.
-- `--font-display` (Georgia/Didot serif stack) for headings, `--font-sans` for body.
-- Utilities `gold-rule` (hairline gradient divider) and `gold-text` (metallic
-  gradient text) keep the gold treatment consistent without repeated class soup.
+## Data
 
-The approved crown logo is not redrawn anywhere. It is placed as an image file and
-the current dashed `LogoSlot` placeholder is removed when the owner supplies the
-file; `public/favicon.png` is replaced with the same mark.
+Existing lazy schema helpers create custom_order_requests/custom_order_rate_limits, owner_passcode_attempts, products/product_photos/product_write_rate_limits and mailing_list_leads/mailing_list_rate_limits. This runtime DDL behavior predates the review; actual production DB privileges remain unverified.
 
-## Routes
+migrations/001_storefront.sql proposes flc_catalog, flc_skus, flc_photo_reviews, inquiry statuses, test orders, constraints, currency guard and the flc_public_products view. It is applied only in disposable fixture tests here. Production migration requires existing-data/backup/rollback review. Catalog source references live in catalog/reconciliation.json; all 34 expected originals remain absent from this checkout.
 
-File-based: every file under `src/routes/` is a route. `src/routeTree.gen.ts` is
-generated by the router plugin on dev/build and is gitignored.
+SKU stock includes an event allocation, subtracted from total for online availability. This prevents presenting event-allocated stock as online stock; it is not atomic sale reservation. Sandbox tests deliberately do not decrement real stock.
 
-| Path | File | State |
-| --- | --- | --- |
-| all | `src/routes/__root.tsx` | Built. HTML shell, `<head>`, stylesheet, favicon, not-found component. |
-| `/` | `src/routes/index.tsx` | Built. Digital business card: logo slot, name/title, tagline "Where Creativity Meets Elegance", slogan "Art Without Limits", Instagram link, the five collections (Heritage, After Dark, Signature, Everyday Luxe, Forever) each with a photography placeholder, footer. |
-| `/custom-order` | `src/routes/custom-order.tsx` | **Designed, not built.** Request form (see intake below). |
-| `/collections/$slug` | `src/routes/collections.$slug.tsx` | **Designed, not built.** Per-collection gallery, once names, photos and prices are confirmed. |
-| `/api/health` | `src/routes/api/health.ts` | **Designed, not built.** Trivial readiness endpoint for the event-day check. |
+## Security and operations
 
-`src/router.tsx` exports `getRouter()` — a factory, so no router instance is shared
-across SSR requests.
+src/requestSecurity.server.ts provides exact-origin native admin POST protection and streaming form ceilings. PUBLIC_SITE_URL is explicit operator configuration when a proxy rewrites the request host. Existing 12-hour owner session and five-global-attempt ceiling are retained. src/staticPath.ts bounds public static paths. See SECURITY.md for limitations and release controls.
 
-The page is mobile-first by construction: content is a single `max-w-md` column with
-`px-5` gutters, `min-h-dvh`, and a two-column collection grid only from `sm:`
-upward. The primary entry point is a QR code at the market table, so the first
-viewport must be readable on a phone at arm's length.
-
-## Server-function intake design (designed, not built)
-
-The custom-order request is the one dynamic feature the event MVP needs. It is
-server-side so that a customer's details never depend on the browser staying open,
-and so that no secret ever reaches the client.
-
-**Shape.** A `createServerFn({ method: "POST" })` in `src/server/orders.ts`,
-called from the `/custom-order` form. `POST` is deliberate: the platform gateway
-must not replay a submission. An `src/routes/api/orders.ts` route is the fallback
-if a plain REST endpoint is easier to call from the form.
-
-**Fields** — exactly what the owner needs to follow up on a piece:
-
-- `name` (required), `email` (required, format-checked) or `phone` (one of the two),
-- `piece` — which collection or "custom", plus free-text description,
-- `eventDate` — optional target date (a market order usually has a deadline),
-- `budgetRange` — optional, chosen from fixed bands, never a free number,
-- `contactConsent` — required boolean, stored with a timestamp and the wording shown.
-
-**Flow.**
-
-1. Client form validates for fast feedback; the handler re-validates everything.
-   The browser can be lied to, so the server is the only authority.
-2. Honeypot field plus a minimum-fill-time check reject obvious bots without a
-   captcha — a captcha would block real customers at a market table.
-3. One row is inserted into `order_requests` (`id`, all fields above, `created_at`,
-   `status` defaulting to `new`). Consent wording is stored as text alongside the
-   timestamp, so the record shows what the customer actually agreed to.
-4. The handler returns a plain confirmation with the request reference; the page
-   shows a success state. Errors surface a retry message, never a silent failure.
-5. The owner reads requests from a simple authenticated list page (or a database
-   view) — the request must be visible somewhere real, not just in a log.
-
-**Not in the MVP:** automated email/SMS acknowledgement, deposits, cart, inventory.
-Each needs a paid or externally-provisioned service, so each waits for owner
-approval. Until then the confirmation screen is the customer-facing receipt.
-
-**Blocked on:** `DATABASE_URL` being provisioned by the lead. The design needs no
-other credential.
-
-## Zero-new-cost rationale
-
-The plan is explicit: no new accounts, subscriptions, charges or publishing until
-the owner approves. The architecture honours that:
-
-- **Hosting** — the existing platform site (`build` + `start` scripts already in
-  `package.json`). No Vercel/Netlify project, no CDN account. `build-vercel.sh`,
-  `go-live.sh` and `vercel-entry.ts` stay in the tree as unused escape hatches;
-  nothing runs them.
-- **Framework and UI** — TanStack Start, React, Vite and Tailwind are already
-  installed and locked in `bun.lock`. Adding pages and server functions costs
-  nothing extra.
-- **Backend** — the framework's own server functions replace a separate API
-  service; one process on port 3000, no second host, no serverless add-on.
-- **Data** — one managed Postgres instance through `DATABASE_URL`. That is a
-  provisioning step for the lead, not a purchase the team makes, and it replaces
-  what would otherwise be a paid form/CRM tool.
-- **Forms and email** — hand-built form plus a server-side insert instead of a
-  form-subscription product. A transactional email provider is deliberately not
-  wired in, because every one of them is a paid plan or an account the business
-  does not have yet.
-- **Payments** — Stripe on the account the owner already holds, only once
-  checkout is in scope. No new processor, no deposit tool.
-- **Brand assets** — the approved logo and the owner's photography. No stock
-  library, no font licence: the display face is the system serif stack.
-
-The only cost the MVP could add is the database, and that is existing platform
-infrastructure rather than a new vendor.
+EVIDENCE.md is the authoritative verification log. EXECUTION_STATUS.md owns task status; CTO_COORDINATION.md owns engineering assignments/directives; LAUNCH_READINESS.md owns acceptance; DEPLOYMENT.md owns deployment/recovery; CATALOG.md owns source reconciliation; OPERATOR_ACTIONS.md owns founder/event workflow. Do not establish duplicate documentation systems.

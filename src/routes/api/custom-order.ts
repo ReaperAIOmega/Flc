@@ -6,6 +6,7 @@ import {
   parseCustomOrderInput,
 } from "~/customOrders";
 import { clientAddressKey, createCustomOrder } from "~/customOrders.server";
+import { FormRequestError, readBoundedForm } from "~/requestSecurity.server";
 
 /**
  * The plain-HTML target of the custom-order form. The form posts here with
@@ -145,12 +146,13 @@ export const Route = createFileRoute("/api/custom-order")({
       POST: async ({ request }) => {
         let raw: Record<string, string> = {};
         try {
-          const form = await request.formData();
+          const form = await readBoundedForm(request);
           raw = Object.fromEntries(
             FORM_FIELDS.map((field) => [field, String(form.get(field) ?? "")])
           );
           raw.marketingConsent = form.get("marketingConsent") === "on" ? "on" : "";
-        } catch {
+        } catch (error) {
+          if (error instanceof FormRequestError) return error.response();
           return new Response(
             page(
               "Your request was not sent",
